@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recado da Lanchonete — Chat em Tempo Real</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="xadrez" aria-hidden="true"></div>
+<header>
+  <div class="letreiro"><span class="neon-letra">R</span>ecado da Lanchonete</div>
+  <p class="slogan">chat em tempo real · salas · quem tá online · desde 1957 (mentira, é portfólio)</p>
+  <span id="status" class="status conectando">conectando…</span>
+</header>
+
+<div id="entrada" class="entrada" hidden>
+  <form id="form-entrada">
+    <h2 id="entrada-titulo">Quem senta no balcão?</h2>
+    <p class="entrada-sub">Teu apelido é tua conta: registrou, ninguém entra com ele sem tua senha.</p>
+    <div class="abas" role="tablist" aria-label="Entrar ou criar conta">
+      <button type="button" id="aba-login" class="aba ativa">Entrar</button>
+      <button type="button" id="aba-criar" class="aba">Criar conta</button>
+    </div>
+    <input id="nick" maxlength="20" placeholder="seu apelido" autocomplete="username">
+    <input id="senha" type="password" maxlength="128" placeholder="sua senha (mín. 8 caracteres)" autocomplete="current-password">
+    <button type="submit" id="entrada-botao">Sentar no balcão</button>
+    <p class="erro" id="entrada-erro"></p>
+  </form>
+</div>
+
+<main id="app" hidden>
+  <aside>
+    <p class="minha-conta">👤 <strong id="minha-conta-nick"></strong>
+      <button id="sair" type="button">Sair</button></p>
+    <h3>Salas <button id="nova-sala" title="Criar sala">+</button></h3>
+    <ul id="salas"></ul>
+    <h3>Quem tá por aqui</h3>
+    <ul id="presenca"></ul>
+  </aside>
+  <section class="conversa">
+    <h2 id="titulo-sala">#geral</h2>
+    <div id="mensagens" aria-live="polite"></div>
+    <p id="digitando" class="digitando"></p>
+    <form id="form-msg">
+      <input id="texto" maxlength="500" placeholder="Escreve teu recado e aperta Enter…" autocomplete="off">
+      <span id="contador">500</span>
+      <button type="submit">Enviar</button>
+    </form>
+  </section>
+</main>
+<footer>Node + TypeScript + WebSocket (ws) · conta com senha (scrypt no servidor) · histórico em memória da instância · sala direta: <code>?room=dev</code></footer>
+<script src="/app.js"></script>
+</body>
+</html>

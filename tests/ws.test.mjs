@@ -1,0 +1,175 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import WebSocket from "ws";
+import { createChatServer } from "../dist/app.js";
+import { ChatManager } from "../dist/chat.js";
+import { AuthManager } from "../dist/auth.js";
+
+let server, wss, base, wsBase;
+const todosClientes = [];
+before(async () => {
+  ({ server, wss } = createChatServer(new ChatManager(false), new AuthManager(null)));
+  await new Promise((r) => server.listen(0, r));
+  const port = server.address().port;
+  base = `http://127.0.0.1:${port}`;
+  wsBase = `ws://127.0.0.1:${port}/ws`;
+});
+after(async () => {
+  for (const c of todosClientes) c.ws.terminate();
+  for (const ws of wss.clients) ws.terminate();
+  wss.close();
+  await new Promise((r) => server.close(r));
+});
+
+function cliente() {
+  const ws = new WebSocket(wsBase);
+  todosClientes.push({ ws });
+  const fila = [];
+  const esperas = [];
+  ws.on("message", (data) => {
+    const m = JSON.parse(data.toString());
+    const idx = esperas.findIndex((e) => e.tipo === m.type && e.pred(m));
+    if (idx >= 0) esperas.splice(idx, 1)[0].resolve(m);
+    else fila.push(m);
+  });
+  return {
+    ws,
+    pronto: new Promise((r) => ws.on("open", r)),
+    enviar: (obj) => ws.send(JSON.stringify(obj)),
+    esperar(tipo, timeout = 3000, pred = () => true) {
+      const idx = fila.findIndex((m) => m.type === tipo && pred(m));
+      if (idx >= 0) return Promise.resolve(fila.splice(idx, 1)[0]);
+      return new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error(`timeout esperando ${tipo}`)), timeout);
+        esperas.push({ tipo, pred, resolve: (m) => { clearTimeout(t); resolve(m); } });
+      });
+    },
+    fechar: () => ws.close(),
+  };
+}
+
+async function registrar(nick) {
+  const r = await fetch(base + "/api/auth/register", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ nick, senha: "senha-de-teste-1" }),
+  });
+  assert.equal(r.status, 201);
+  return (await r.json()).token;
+}
+
+async function entrar(nick, room = "geral") {
+  const token = await registrar(nick);
+  const c = cliente();
+  await c.pronto;
+  await c.esperar("hello");
+  c.enviar({ type: "join", token, room });
+  const welcome = await c.esperar("welcome");
+  return { c, welcome, token };
+}
+
+test("HTTP serve página, estáticos e health", async () => {
+  const home = await (await fetch(base + "/")).text();
+  assert.match(home, /Recado da Lanchonete/);
+  assert.equal((await fetch(base + "/style.css")).status, 200);
+  assert.equal((await fetch(base + "/app.js")).status, 200);
+  const health = await (await fetch(base + "/api/health")).json();
+  assert.equal(health.ok, true);
+  assert.deepEqual(health.salas, ["geral", "dev", "games", "musica"]);
+  assert.equal((await fetch(base + "/nada")).status, 404);
+});
+
+test("dois clientes na mesma sala trocam mensagem em tempo real", async () => {
+  const { c: a } = await entrar("Victor");
+  const { c: b, welcome } = await entrar("Ana");
+  assert.equal(welcome.you.nick, "Ana");
+  assert.ok(welcome.users.some((u) => u.nick === "Victor" && u.online));
+  // A é avisado que Ana entrou
+  const sistema = await a.esperar("message");
+  assert.match(sistema.message.text, /Ana entrou/);
+  a.enviar({ type: "message", text: "salve, Ana!" });
+  const recebida = await b.esperar("message");
+  assert.equal(recebida.message.text, "salve, Ana!");
+  assert.equal(recebida.message.nick, "Victor");
+  a.fechar(); b.fechar();
+});
+
+test("salas são isoladas: quem tá em dev não ouve o geral", async () => {
+  const { c: a } = await entrar("Rafa", "geral");
+  const { c: b } = await entrar("Bia", "dev");
+  a.enviar({ type: "message", text: "só pro geral" });
+  await a.esperar("message"); // eco pra quem mandou
+  const ouviu = await Promise.race([
+    b.esperar("message", 600).then(() => true).catch(() => false),
+  ]);
+  assert.equal(ouviu, false);
+  a.fechar(); b.fechar();
+});
+
+test("presença: sair marca offline e avisa a sala", async () => {
+  const { c: a } = await entrar("Carlos");
+  const { c: b } = await entrar("Duda");
+  await a.esperar("message"); // Duda entrou
+  b.fechar();
+  const aviso = await a.esperar("message");
+  assert.match(aviso.message.text, /Duda saiu/);
+  const presenca = await a.esperar("presence", 3000, (m) => m.users.some((u) => u.nick === "Duda" && !u.online));
+  const duda = presenca.users.find((u) => u.nick === "Duda");
+  assert.equal(duda.online, false);
+  a.fechar();
+});
+
+test("digitando chega pros outros, não pra quem digita", async () => {
+  const { c: a } = await entrar("Enzo");
+  const { c: b } = await entrar("Fabi");
+  await a.esperar("message");
+  a.enviar({ type: "typing" });
+  const t = await b.esperar("typing");
+  assert.equal(t.nick, "Enzo");
+  a.fechar(); b.fechar();
+});
+
+test("criar sala, trocar de sala e histórico", async () => {
+  const { c: a } = await entrar("Gabi");
+  a.enviar({ type: "create-room", room: "estudos" });
+  assert.equal((await a.esperar("room-created")).room, "estudos");
+  a.enviar({ type: "switch-room", room: "estudos" });
+  const trocou = await a.esperar("switched");
+  assert.equal(trocou.room, "estudos");
+  assert.ok(trocou.history.every((m) => m.system)); // só o aviso de entrada
+  a.enviar({ type: "message", text: "primeira da sala nova" });
+  await a.esperar("message");
+  const { welcome } = await entrar("Heitor", "estudos");
+  assert.equal(welcome.history.length >= 1, true);
+  assert.ok(welcome.history.some((m) => m.text === "primeira da sala nova"));
+  a.fechar();
+});
+
+test("erros voltam como type=error sem derrubar a conexão", async () => {
+  const c = cliente();
+  await c.pronto;
+  await c.esperar("hello");
+  c.enviar({ type: "message", text: "oi sem entrar" });
+  assert.match((await c.esperar("error")).message, /ainda não entrou/);
+  c.enviar({ type: "join", nick: "Igor", room: "geral" }); // sem token não entra
+  assert.match((await c.esperar("error")).message, /conta/i);
+  const token = await registrar("Igor");
+  c.enviar({ type: "join", token, room: "sala-fantasma" });
+  assert.match((await c.esperar("error")).message, /não existe/);
+  c.enviar({ type: "tipo-inventado" });
+  assert.match((await c.esperar("error")).message, /desconhecido/);
+  c.ws.send("{json quebrado");
+  assert.match((await c.esperar("error")).message, /JSON/);
+  c.enviar({ type: "ping" });
+  assert.equal((await c.esperar("pong")).type, "pong");
+  c.fechar();
+});
+
+test("mesma conta online em outra janela é recusada", async () => {
+  const { c: a, token } = await entrar("Julia");
+  const c = cliente();
+  await c.pronto;
+  await c.esperar("hello");
+  c.enviar({ type: "join", token, room: "geral" });
+  assert.match((await c.esperar("error")).message, /já está online/);
+  a.fechar(); c.fechar();
+});

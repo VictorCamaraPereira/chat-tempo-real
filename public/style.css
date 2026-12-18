@@ -1,0 +1,66 @@
+:root{--teal:#0f6f6a;--teal-escuro:#0a4f4b;--creme:#fdf6e3;--cereja:#c1272d;--tinta:#2b2118;--rosa:#f6d9c8}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Trebuchet MS',Verdana,sans-serif;background:var(--creme);color:var(--tinta);
+  min-height:100vh;display:flex;flex-direction:column}
+.xadrez{height:22px;background:
+  repeating-conic-gradient(var(--cereja) 0% 25%,var(--creme) 0% 50%) 0 0/22px 22px}
+header{display:flex;align-items:center;gap:18px;padding:14px 24px;background:var(--teal);color:var(--creme);flex-wrap:wrap}
+.letreiro{font-family:Georgia,serif;font-size:34px;font-weight:900;font-style:italic;letter-spacing:.5px}
+.neon-letra{color:#ffd166;text-shadow:0 0 10px rgba(255,209,102,.8)}
+.slogan{margin:0;font-size:13px;opacity:.9}
+.status{margin-left:auto;font-family:'Courier New',monospace;font-weight:bold;font-size:13px;
+  background:var(--creme);color:var(--teal-escuro);padding:5px 12px;border-radius:20px}
+.status.off{color:var(--cereja)}
+.entrada{flex:1;display:grid;place-items:center;padding:30px}
+.entrada form{background:#fff;border:3px solid var(--teal);border-radius:14px;padding:28px;
+  box-shadow:6px 6px 0 var(--rosa);text-align:center;max-width:380px;width:100%}
+.entrada h2{font-family:Georgia,serif;font-style:italic;color:var(--teal-escuro)}
+.entrada input{width:100%;padding:12px;font-size:17px;border:2px solid var(--teal);border-radius:8px;margin-bottom:12px}
+.entrada button{width:100%;background:var(--cereja);color:#fff;font-size:17px;font-weight:bold;
+  border:none;border-radius:8px;padding:12px;cursor:pointer}
+.erro{color:var(--cereja);font-weight:bold;min-height:1em}
+main{flex:1;display:grid;grid-template-columns:240px 1fr;max-width:1120px;width:100%;margin:0 auto;min-height:0}
+aside{background:var(--rosa);padding:18px 16px;border-right:3px dashed var(--cereja)}
+aside h3{font-family:Georgia,serif;font-style:italic;color:var(--teal-escuro);margin:14px 0 8px;
+  display:flex;justify-content:space-between;align-items:center}
+aside h3:first-child{margin-top:0}
+#nova-sala{background:var(--cereja);color:#fff;border:none;width:26px;height:26px;border-radius:50%;
+  font-size:17px;cursor:pointer;line-height:1}
+aside ul{list-style:none;padding:0;margin:0}
+#salas li{padding:8px 10px;border-radius:8px;cursor:pointer;font-weight:bold;display:flex;justify-content:space-between}
+#salas li:hover{background:rgba(255,255,255,.6)}
+#salas li.ativa{background:var(--teal);color:var(--creme)}
+#salas .qtd{font-family:'Courier New',monospace;font-size:12px}
+#presenca li{padding:5px 10px;font-size:14px}
+#presenca .ponto{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px}
+#presenca .on{background:#2e9e4f}#presenca .off{background:#b8a894}
+#presenca li.offline{opacity:.55}
+#presenca small{display:block;margin-left:17px;font-size:11px}
+.conversa{display:flex;flex-direction:column;padding:16px 20px;min-height:0}
+#titulo-sala{font-family:Georgia,serif;font-style:italic;color:var(--teal-escuro);margin:0 0 10px}
+#mensagens{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:9px;padding-right:6px;min-height:320px}
+.msg{max-width:72%;background:#fff;border:2px solid var(--teal);border-radius:14px 14px 14px 3px;padding:8px 13px}
+.msg.minha{align-self:flex-end;background:var(--teal);color:var(--creme);border-radius:14px 14px 3px 14px}
+.msg .quem{font-weight:bold;font-size:12.5px;color:var(--cereja)}
+.msg.minha .quem{color:#ffd166}
+.msg .hora{font-family:'Courier New',monospace;font-size:10.5px;opacity:.65;margin-left:8px}
+.msg p{margin:2px 0 0;word-wrap:break-word;white-space:pre-wrap}
+.msg.sistema{align-self:center;background:transparent;border:none;font-style:italic;font-size:13px;color:#7a6a55;padding:2px}
+.digitando{min-height:1.2em;font-style:italic;font-size:13px;color:var(--teal-escuro);margin:8px 0 4px}
+#form-msg{display:flex;gap:9px;align-items:center}
+#texto{flex:1;padding:13px 15px;font-size:16px;border:2.5px solid var(--teal);border-radius:24px;background:#fff}
+#contador{font-family:'Courier New',monospace;font-size:12px;color:#7a6a55}
+#form-msg button{background:var(--cereja);color:#fff;font-weight:bold;font-size:16px;border:none;
+  border-radius:24px;padding:13px 24px;cursor:pointer}
+footer{text-align:center;padding:12px;font-size:12.5px;font-style:italic;color:#7a6a55}
+@media(max-width:720px){main{grid-template-columns:1fr}aside{border-right:none;border-bottom:3px dashed var(--cereja)}
+  .letreiro{font-size:25px}.msg{max-width:88%}}
+
+[hidden]{display:none!important}
+
+.entrada-sub{font-size:13.5px;color:#7a6a55;font-style:italic;margin:-4px 0 14px}
+.abas{display:grid;grid-template-columns:1fr 1fr;gap:0;margin-bottom:14px;border:2px solid var(--teal);border-radius:8px;overflow:hidden}
+.aba{background:#fff;color:var(--teal-escuro);font-weight:bold;font-size:15px;border:none;padding:10px;cursor:pointer;width:auto}
+.aba.ativa{background:var(--teal);color:var(--creme)}
+.minha-conta{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:14px}
+#sair{margin-left:auto;background:var(--cereja);color:#fff;border:none;border-radius:14px;padding:4px 13px;font-weight:bold;cursor:pointer}

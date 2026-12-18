@@ -1,0 +1,278 @@
+import * as http from "http";
+import * as fs from "fs";
+import * as path from "path";
+import { randomUUID } from "crypto";
+import { WebSocketServer, WebSocket } from "ws";
+import { ChatManager, ChatError } from "./chat";
+import { AuthManager, AuthError } from "./auth";
+
+const PUBLIC_DIR = path.join(__dirname, "..", "public");
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+};
+
+interface Client {
+  id: string;
+  ws: WebSocket;
+  alive: boolean;
+}
+
+export function createChatServer(manager = new ChatManager(), auth = new AuthManager()) {
+  const clients = new Map<string, Client>();
+  const instanciaId = randomUUID().slice(0, 8);
+
+  // Na Vercel tudo cai numa função só (api/server.ts) via rewrite com
+  // ?rota=... — aqui traduzimos de volta pras rotas de sempre. Local, a
+  // rota vem direto no caminho e nada muda.
+  const ROTA_REWRITE: Record<string, string> = {
+    "auth-register": "/api/auth/register",
+    "auth-login": "/api/auth/login",
+    "auth-me": "/api/auth/me",
+    "auth-logout": "/api/auth/logout",
+    health: "/api/health",
+  };
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const pathname = ROTA_REWRITE[url.searchParams.get("rota") ?? ""] ?? url.pathname;
+    const staticMap: Record<string, string> = {
+      "/": "index.html", "/index.html": "index.html",
+      "/style.css": "style.css", "/app.js": "app.js",
+    };
+    if (pathname.startsWith("/api/auth/")) {
+      handleAuth(req, res, pathname).catch(() => {
+        if (!res.headersSent) json(res, 500, { erro: "Erro interno do servidor." });
+      });
+      return;
+    }
+    if (req.method === "GET" && pathname === "/api/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        ok: true, servico: "chat-tempo-real",
+        ambiente: process.env.VERCEL ? "vercel" : "local",
+        instancia: instanciaId,
+        online: manager.presence().filter((u) => u.online).length,
+        salas: manager.roomNames(),
+      }));
+      return;
+    }
+    if (req.method === "GET" && staticMap[pathname]) {
+      const file = path.join(PUBLIC_DIR, staticMap[pathname]);
+      res.writeHead(200, { "Content-Type": MIME[path.extname(file)] ?? "text/plain" });
+      res.end(fs.readFileSync(file));
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ erro: "Rota não encontrada." }));
+  });
+
+  function json(res: http.ServerResponse, status: number, payload: unknown): void {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify(payload));
+  }
+
+  function lerCorpo(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+    return new Promise((resolve, reject) => {
+      const partes: Buffer[] = [];
+      let tamanho = 0;
+      req.on("data", (chunk: Buffer) => {
+        tamanho += chunk.length;
+        if (tamanho > 16 * 1024) reject(new AuthError("Corpo grande demais."));
+        else partes.push(chunk);
+      });
+      req.on("end", () => {
+        try { resolve(JSON.parse(Buffer.concat(partes).toString() || "{}")); }
+        catch { reject(new AuthError("JSON inválido.")); }
+      });
+      req.on("error", reject);
+    });
+  }
+
+  function tokenDoHeader(req: http.IncomingMessage): string {
+    const header = req.headers.authorization ?? "";
+    return header.startsWith("Bearer ") ? header.slice(7) : "";
+  }
+
+  async function handleAuth(req: http.IncomingMessage, res: http.ServerResponse, rota: string): Promise<void> {
+    try {
+      if (req.method === "POST" && (rota === "/api/auth/register" || rota === "/api/auth/login")) {
+        const corpo = await lerCorpo(req);
+        const resultado = rota.endsWith("register")
+          ? auth.registrar(corpo.nick, corpo.senha)
+          : auth.login(corpo.nick, corpo.senha);
+        json(res, rota.endsWith("register") ? 201 : 200, resultado);
+        return;
+      }
+      if (req.method === "GET" && rota === "/api/auth/me") {
+        const user = auth.autenticar(tokenDoHeader(req));
+        if (!user) return json(res, 401, { erro: "Sessão inválida ou expirada. Faz login de novo." });
+        return json(res, 200, { user });
+      }
+      if (req.method === "POST" && rota === "/api/auth/logout") {
+        auth.logout(tokenDoHeader(req));
+        return json(res, 200, { ok: true });
+      }
+      json(res, 404, { erro: "Rota não encontrada." });
+    } catch (err) {
+      if (err instanceof AuthError || err instanceof ChatError) json(res, 400, { erro: err.message });
+      else throw err;
+    }
+  }
+
+  const wss = new WebSocketServer({
+    server, maxPayload: 16 * 1024,
+    verifyClient: ({ req }: { req: http.IncomingMessage }) => {
+      const caminho = new URL(req.url ?? "/", "http://localhost").pathname;
+      return caminho === "/ws" || caminho === "/api/server";
+    },
+  });
+
+  function send(client: Client, payload: unknown): void {
+    if (client.ws.readyState === WebSocket.OPEN) client.ws.send(JSON.stringify(payload));
+  }
+
+  function broadcastRoom(room: string, payload: unknown, exceptId?: string): void {
+    for (const client of clients.values()) {
+      if (client.id === exceptId) continue;
+      const user = manager.getUser(client.id);
+      if (user?.online && user.room === room) send(client, payload);
+    }
+  }
+
+  function broadcastAll(payload: unknown): void {
+    for (const client of clients.values()) {
+      if (manager.getUser(client.id)?.online) send(client, payload);
+    }
+  }
+
+  function presencePayload() {
+    return { type: "presence", users: manager.presence(), rooms: manager.roomsInfo() };
+  }
+
+  wss.on("connection", (ws) => {
+    const client: Client = { id: randomUUID(), ws, alive: true };
+    clients.set(client.id, client);
+    send(client, { type: "hello", rooms: manager.roomsInfo() });
+
+    ws.on("pong", () => { client.alive = true; });
+
+    ws.on("message", (data) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(data.toString());
+      } catch {
+        return send(client, { type: "error", message: "Mensagem fora do formato JSON." });
+      }
+      try {
+        switch (msg.type) {
+          case "join": {
+            const conta = auth.autenticar(msg.token);
+            if (!conta) throw new ChatError("Precisa entrar com tua conta primeiro (login ou criar conta).");
+            // Reconexão da MESMA aba (ex.: função atingiu o limite de duração
+            // e a conexão caiu): a conexão nova assume e a velha é derrubada
+            // sem virar "outra janela". Outra aba/conta continua recusada.
+            let reconectando = msg.reconexao === true;
+            const anterior = manager.onlineDaConta(conta.id);
+            if (anterior && anterior.id !== client.id
+                && typeof msg.instancia === "string" && msg.instancia
+                && anterior.clientInstanceId === msg.instancia) {
+              const velho = clients.get(anterior.id);
+              clients.delete(anterior.id); // onGone da velha vira no-op
+              manager.remover(anterior.id);
+              velho?.ws.terminate();
+              reconectando = true;
+            }
+            // identidade vem da conta autenticada — nick mandado pelo cliente é ignorado
+            const user = manager.join(client.id, conta.nick, msg.room ?? "geral", conta.id,
+              typeof msg.instancia === "string" ? msg.instancia : undefined);
+            send(client, {
+              type: "welcome", you: user, reconectando,
+              history: manager.history(user.room),
+              users: manager.presence(), rooms: manager.roomsInfo(),
+            });
+            if (!reconectando) {
+              const sys = manager.systemMessage(user.room, `${user.nick} entrou na sala`);
+              broadcastRoom(user.room, { type: "message", message: sys }, client.id);
+            }
+            broadcastAll(presencePayload());
+            break;
+          }
+          case "message": {
+            const message = manager.sendMessage(client.id, msg.text);
+            broadcastRoom(message.room, { type: "message", message });
+            break;
+          }
+          case "typing": {
+            const user = manager.getUser(client.id);
+            if (user?.online)
+              broadcastRoom(user.room, { type: "typing", nick: user.nick, room: user.room }, client.id);
+            break;
+          }
+          case "switch-room": {
+            const { user, from } = manager.switchRoom(client.id, msg.room);
+            if (from !== user.room) {
+              broadcastRoom(from, { type: "message", message: manager.systemMessage(from, `${user.nick} saiu da sala`) });
+              broadcastRoom(user.room, { type: "message", message: manager.systemMessage(user.room, `${user.nick} entrou na sala`) }, client.id);
+            }
+            send(client, {
+              type: "switched", room: user.room,
+              history: manager.history(user.room),
+              users: manager.presence(), rooms: manager.roomsInfo(),
+            });
+            broadcastAll(presencePayload());
+            break;
+          }
+          case "create-room": {
+            if (!manager.getUser(client.id)?.online)
+              throw new ChatError("Você ainda não entrou no chat.");
+            const room = manager.createRoom(msg.room);
+            broadcastAll({ type: "rooms", rooms: manager.roomsInfo() });
+            send(client, { type: "room-created", room });
+            break;
+          }
+          case "ping":
+            send(client, { type: "pong" });
+            break;
+          default:
+            send(client, { type: "error", message: `Tipo de mensagem desconhecido: ${String(msg.type)}` });
+        }
+      } catch (err) {
+        if (err instanceof ChatError) send(client, { type: "error", message: err.message });
+        else {
+          console.error(err);
+          send(client, { type: "error", message: "Erro interno do servidor." });
+        }
+      }
+    });
+
+    const onGone = () => {
+      if (!clients.has(client.id)) return;
+      clients.delete(client.id);
+      const user = manager.leave(client.id);
+      if (user) {
+        broadcastRoom(user.room, {
+          type: "message",
+          message: manager.systemMessage(user.room, `${user.nick} saiu do chat`),
+        });
+        broadcastAll(presencePayload());
+      }
+    };
+    ws.on("close", onGone);
+    ws.on("error", onGone);
+  });
+
+  // heartbeat: derruba conexão morta pra presença não mentir
+  const heartbeat = setInterval(() => {
+    for (const client of clients.values()) {
+      if (!client.alive) { client.ws.terminate(); continue; }
+      client.alive = false;
+      client.ws.ping();
+    }
+  }, 30_000);
+  heartbeat.unref();
+  server.on("close", () => clearInterval(heartbeat));
+
+  return { server, wss, manager, auth };
+}

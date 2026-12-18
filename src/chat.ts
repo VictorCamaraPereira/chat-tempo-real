@@ -1,0 +1,204 @@
+/** Núcleo do chat: salas, presença, histórico e regras — sem depender de rede. */
+
+export interface User {
+  id: string;
+  /** conta dona da conexão (auth) — a identidade vem da conta, não do cliente */
+  accountId?: string;
+  /** id da aba (sessionStorage) — reconexão da mesma aba pode assumir a conexão velha */
+  clientInstanceId?: string;
+  nick: string;
+  room: string;
+  online: boolean;
+  joinedAt: string;
+  lastSeenAt: string;
+}
+
+export interface Message {
+  id: number;
+  room: string;
+  nick: string;
+  accountId?: string;
+  text: string;
+  at: string;
+  system?: boolean;
+}
+
+export class ChatError extends Error {}
+
+export const MAX_MESSAGE = 500;
+export const HISTORY_LIMIT = 100;
+export const RATE_LIMIT = { max: 10, windowMs: 10_000 };
+export const DEFAULT_ROOMS = ["geral", "dev", "games", "musica"];
+
+export function validateNick(raw: unknown): string {
+  if (typeof raw !== "string") throw new ChatError("Informe um apelido.");
+  const nick = raw.trim().replace(/\s+/g, " ");
+  if (nick.length < 2 || nick.length > 20)
+    throw new ChatError("Apelido precisa ter de 2 a 20 caracteres.");
+  if (/[<>&"']/.test(nick)) throw new ChatError("Apelido com caracteres não permitidos.");
+  return nick;
+}
+
+export function validateRoom(raw: unknown): string {
+  if (typeof raw !== "string") throw new ChatError("Informe a sala.");
+  const room = raw.trim().toLowerCase().replace(/\s+/g, "-");
+  if (!/^[a-z0-9][a-z0-9-]{1,29}$/.test(room))
+    throw new ChatError("Nome de sala: 2 a 30 caracteres, só letras minúsculas, números e hífen.");
+  return room;
+}
+
+export function validateMessage(raw: unknown): string {
+  if (typeof raw !== "string") throw new ChatError("Mensagem inválida.");
+  const text = raw.trim();
+  if (!text) throw new ChatError("Mensagem vazia não vai, mano.");
+  if (text.length > MAX_MESSAGE)
+    throw new ChatError(`Mensagem longa demais (máx. ${MAX_MESSAGE} caracteres).`);
+  return text;
+}
+
+export class ChatManager {
+  private users = new Map<string, User>();
+  private rooms = new Map<string, Message[]>();
+  private sentAt = new Map<string, number[]>();
+  private nextId = 1;
+
+  constructor(seedDemo = true) {
+    for (const room of DEFAULT_ROOMS) this.rooms.set(room, []);
+    if (seedDemo) this.seed();
+  }
+
+  private seed(): void {
+    const agora = Date.now();
+    const demo: [string, string, number][] = [
+      ["Atendente", "Boa tarde! Sentem-se, o milk-shake de hoje é de morango 🍓", 42],
+      ["Ana", "alguém viu o jogo ontem? que final maluco", 35],
+      ["Rafa", "vi! e hoje tem revanche, quem cola na sala games?", 33],
+      ["Atendente", "Recado no quadro: criem salas novas pelo botão + ali do lado.", 20],
+      ["Bia", "cheguei! esse chat é rápido demais, tá ligado?", 8],
+    ];
+    for (const [nick, text, minAtras] of demo) {
+      this.pushMessage("geral", nick, text, new Date(agora - minAtras * 60000));
+    }
+    this.pushMessage("dev", "Atendente", "Sala dev aberta: tragam seus bugs, a gente resolve no balcão.", new Date(agora - 50 * 60000));
+  }
+
+  private pushMessage(room: string, nick: string, text: string, at = new Date(), system = false, accountId?: string): Message {
+    const msg: Message = { id: this.nextId++, room, nick, accountId, text, at: at.toISOString(), system };
+    const list = this.rooms.get(room)!;
+    list.push(msg);
+    if (list.length > HISTORY_LIMIT) list.splice(0, list.length - HISTORY_LIMIT);
+    return msg;
+  }
+
+  roomNames(): string[] {
+    return [...this.rooms.keys()];
+  }
+
+  roomsInfo() {
+    return this.roomNames().map((name) => ({
+      name,
+      online: [...this.users.values()].filter((u) => u.online && u.room === name).length,
+      messages: this.rooms.get(name)!.length,
+    }));
+  }
+
+  createRoom(raw: unknown): string {
+    const room = validateRoom(raw);
+    if (this.rooms.has(room)) throw new ChatError(`A sala "${room}" já existe.`);
+    if (this.rooms.size >= 50) throw new ChatError("Limite de salas atingido.");
+    this.rooms.set(room, []);
+    return room;
+  }
+
+  history(room: string, limit = 50): Message[] {
+    const list = this.rooms.get(room);
+    if (!list) throw new ChatError(`Sala "${room}" não existe.`);
+    return list.slice(-limit);
+  }
+
+  join(id: string, rawNick: unknown, rawRoom: unknown = "geral", accountId?: string, clientInstanceId?: string): User {
+    const nick = validateNick(rawNick);
+    const room = validateRoom(rawRoom);
+    if (!this.rooms.has(room)) throw new ChatError(`Sala "${room}" não existe. Crie ela primeiro.`);
+    const emUso = [...this.users.values()].some(
+      (u) => u.online && u.id !== id && u.nick.toLowerCase() === nick.toLowerCase());
+    if (emUso) throw new ChatError(`O apelido "${nick}" já está online. Escolhe outro, mano.`);
+    if (accountId && [...this.users.values()].some((u) => u.online && u.id !== id && u.accountId === accountId))
+      throw new ChatError("Essa conta já está online em outra janela. Fecha a outra pra entrar aqui.");
+    const user: User = {
+      id, accountId, clientInstanceId, nick, room, online: true,
+      joinedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(),
+    };
+    this.users.set(id, user);
+    return user;
+  }
+
+  getUser(id: string): User | undefined {
+    return this.users.get(id);
+  }
+
+  /** Conexão online atual de uma conta, se houver (pra reconexão/takeover). */
+  onlineDaConta(accountId: string): User | undefined {
+    return [...this.users.values()].find((u) => u.online && u.accountId === accountId);
+  }
+
+  /** Remove sem deixar rastro de presença (conexão substituída na reconexão). */
+  remover(id: string): void {
+    this.users.delete(id);
+    this.sentAt.delete(id);
+  }
+
+  switchRoom(id: string, rawRoom: unknown): { user: User; from: string } {
+    const user = this.requireUser(id);
+    const room = validateRoom(rawRoom);
+    if (!this.rooms.has(room)) throw new ChatError(`Sala "${room}" não existe.`);
+    const from = user.room;
+    user.room = room;
+    user.lastSeenAt = new Date().toISOString();
+    return { user, from };
+  }
+
+  leave(id: string): User | undefined {
+    const user = this.users.get(id);
+    if (!user) return undefined;
+    user.online = false;
+    user.lastSeenAt = new Date().toISOString();
+    this.sentAt.delete(id);
+    // mantém no máximo 20 offline recentes pra lista de presença não virar bagunça
+    const offline = [...this.users.values()].filter((u) => !u.online)
+      .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
+    for (const extra of offline.slice(20)) this.users.delete(extra.id);
+    return user;
+  }
+
+  presence(): User[] {
+    return [...this.users.values()].sort((a, b) =>
+      Number(b.online) - Number(a.online) || a.nick.localeCompare(b.nick));
+  }
+
+  usersInRoom(room: string): User[] {
+    return this.presence().filter((u) => u.room === room);
+  }
+
+  private requireUser(id: string): User {
+    const user = this.users.get(id);
+    if (!user || !user.online) throw new ChatError("Você ainda não entrou no chat.");
+    return user;
+  }
+
+  sendMessage(id: string, rawText: unknown, now = Date.now()): Message {
+    const user = this.requireUser(id);
+    const text = validateMessage(rawText);
+    const stamps = (this.sentAt.get(id) ?? []).filter((t) => now - t < RATE_LIMIT.windowMs);
+    if (stamps.length >= RATE_LIMIT.max)
+      throw new ChatError("Calma aí, mano: muitas mensagens seguidas. Espera uns segundos.");
+    stamps.push(now);
+    this.sentAt.set(id, stamps);
+    user.lastSeenAt = new Date(now).toISOString();
+    return this.pushMessage(user.room, user.nick, text, new Date(now), false, user.accountId);
+  }
+
+  systemMessage(room: string, text: string): Message {
+    return this.pushMessage(room, "sistema", text, new Date(), true);
+  }
+}
