@@ -44,6 +44,7 @@ Servidor → cliente: `hello`, `welcome {you, history, users, rooms}`, `message 
 ```
 src/chat.ts    núcleo: salas, presença, histórico, regras (testável sem rede)
 src/auth.ts    contas (scrypt + salt) e sessões
+src/blob-auth.ts persistência de contas/sessões/histórico em Blob privado (Vercel)
 src/app.ts     HTTP estático + servidor WebSocket (local e Vercel)
 src/server.ts  ponto de entrada local
 api/server.ts  ponto de entrada na Vercel (exporta o servidor como função)
@@ -63,11 +64,11 @@ Adaptado pra rodar como **uma Vercel Function** (Fluid compute, que aceita WebSo
 
 ### Limitação honesta entre instâncias (fallback atual)
 
-Estado (contas, sessões, presença, histórico) vive **na memória de uma instância** — na Vercel, contas/sessões ainda gravam em `/tmp` (único disco gravável), que some quando a instância recicla. Na prática, com Fluid compute, uma instância atende várias conexões ao mesmo tempo, então o uso normal de portfólio (pouca gente simultânea) cai todo mundo na mesma instância e tudo funciona: presença, salas, mensagens. Mas **não há garantia**: sob carga, uma conexão nova pode cair em outra instância — aí ela não vê quem tá na primeira, o histórico é outro e o token pode não ser reconhecido (o front detecta, limpa a sessão e pede login de novo; se a conta era daquela instância reciclada, precisa criar de novo). É demonstração, não produção.
+**Contas, sessões, salas e histórico persistem em Blob privado** (`src/blob-auth.ts`, mesmo padrão do encurtador: conta/sessão uma entidade por blob, histórico em `chat/historico.json`; recarrega antes de autenticar/entrar e grava antes de responder) — conta criada numa instância loga em qualquer outra, logout vale pra todas e o histórico sobrevive a cold start/redeploy. Isso foi corrigido depois que o teste real sob carga mostrou login quebrando entre instâncias. O que continua **por instância**: presença e entrega ao vivo — sob carga, uma conexão nova pode cair em outra instância e não ver quem tá online na primeira em tempo real (ao entrar/recarregar, o histórico persistido aparece). É demonstração, não produção.
 
-**Upgrade viável e gratuito** (não provisionado — exige o dono da conta aceitar os termos no Marketplace): **Upstash Redis** (plano free) via Vercel Marketplace, movendo contas/sessões pra hash, presença pra sorted set com heartbeat e mensagens pra pub/sub/streams entre instâncias, como a própria doc da Vercel recomenda. O código já separa núcleo (`chat.ts`), auth (`auth.ts`) e transporte (`app.ts`) pra essa troca ser localizada.
+**Upgrade viável e gratuito** (não provisionado — exige o dono da conta aceitar os termos no Marketplace): **Upstash Redis** (plano free) via Vercel Marketplace, movendo presença pra sorted set com heartbeat e mensagens pra pub/sub/streams entre instâncias (contas/histórico já persistem no Blob), como a própria doc da Vercel recomenda. O código já separa núcleo (`chat.ts`), auth (`auth.ts`) e transporte (`app.ts`) pra essa troca ser localizada.
 
 ## Limitações honestas
 
-- Histórico e presença vivem **só na memória da instância** — reiniciou/reciclou, zerou (contas locais persistem em `data/contas.json`; na Vercel, só `/tmp` efêmero).
+- Presença vive **só na memória da instância** (efêmera por natureza). Contas/histórico: local em `data/contas.json` + memória; na Vercel, Blob privado quando o store está conectado (`BLOB_READ_WRITE_TOKEN`), senão `/tmp` efêmero.
 - Um processo/instância só: pra escalar pra várias máquinas precisaria de pub/sub (ex.: Redis) entre instâncias — ver seção Vercel acima.

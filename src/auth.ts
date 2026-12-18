@@ -21,7 +21,7 @@ export interface Conta {
   criadoEm: string;
 }
 
-interface Sessao {
+export interface Sessao {
   tokenHash: string;
   contaId: string;
   expiraEm: number;
@@ -122,7 +122,7 @@ export class AuthManager {
     const senha = typeof rawSenha === "string" ? rawSenha : "";
     const conta = this.contas.get(nick.toLowerCase());
     // mesma mensagem pra nick inexistente e senha errada
-    if (!conta) throw new AuthError("Apelido ou senha não conferem.");
+    if (!conta || senha.length > 1024) throw new AuthError("Apelido ou senha não conferem.");
     const tentativa = Buffer.from(hashSenha(senha, conta.salt), "hex");
     const esperado = Buffer.from(conta.hash, "hex");
     if (!crypto.timingSafeEqual(tentativa, esperado))
@@ -163,6 +163,21 @@ export class AuthManager {
 
   totalContas(): number {
     return this.contas.size;
+  }
+
+  /** Snapshot serializável — é o que a persistência externa (Blob) grava. */
+  snapshot(): { contas: Conta[]; sessoes: Sessao[] } {
+    return { contas: [...this.contas.values()], sessoes: [...this.sessoes.values()] };
+  }
+
+  /** Substitui o estado pelo snapshot externo (outra instância gravou). */
+  loadSnapshot(dados: { contas?: Conta[]; sessoes?: Sessao[] }): void {
+    this.contas.clear();
+    this.sessoes.clear();
+    for (const c of dados.contas ?? []) this.contas.set(c.nick.toLowerCase(), c);
+    const agora = Date.now();
+    for (const s of dados.sessoes ?? [])
+      if (s.expiraEm > agora) this.sessoes.set(s.tokenHash, s);
   }
 }
 

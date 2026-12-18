@@ -169,3 +169,17 @@ test("WS: sem token não entra; com token, identidade é a da conta (nick forjad
   assert.notEqual(msg.message.accountId, dono.corpo.user.id);
   c2.ws.close();
 });
+
+test("corpo JSON não-objeto é 400, nunca 500 (HTTP e WS)", async () => {
+  for (const corpo of ["null", "[]", '"texto"', "42"]) {
+    const r = await fetch(base + "/api/auth/register", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: corpo,
+    });
+    assert.equal(r.status, 400);
+  }
+  const c = conectarWs();
+  await c.pronto; await c.esperar("hello");
+  c.ws.send("null");
+  assert.match((await c.esperar("error")).message, /objeto JSON/);
+  c.ws.close();
+});

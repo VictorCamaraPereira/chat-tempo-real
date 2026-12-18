@@ -4,9 +4,17 @@
  * do vercel.json com ?rota=...; os estáticos de public/ vão pelo CDN.
  * A conexão fecha quando a função atinge o limite de duração — o front
  * reconecta sozinho e reentra na sala com o token (ver public/app.js).
+ * Contas/sessões/salas/histórico persistem em Blob privado
+ * (BLOB_READ_WRITE_TOKEN) pra login e conversa sobreviverem entre
+ * instâncias/cold starts; sem o token, cai pra memória//tmp.
  */
 import { createChatServer } from "../src/app";
+import { createBlobAuthPersistence } from "../src/blob-auth";
 
-const { server } = createChatServer();
+const persistence = process.env.BLOB_READ_WRITE_TOKEN
+  ? createBlobAuthPersistence()
+  : undefined;
+
+const { server } = createChatServer(undefined, undefined, persistence);
 
 export default server;

@@ -56,6 +56,11 @@ export function validateMessage(raw: unknown): string {
   return text;
 }
 
+export interface HistoricoSnapshot {
+  salas: Record<string, Message[]>;
+  nextId: number;
+}
+
 export class ChatManager {
   private users = new Map<string, User>();
   private rooms = new Map<string, Message[]>();
@@ -88,6 +93,35 @@ export class ChatManager {
     list.push(msg);
     if (list.length > HISTORY_LIMIT) list.splice(0, list.length - HISTORY_LIMIT);
     return msg;
+  }
+
+  /** Salas + mensagens pra persistir (presença é efêmera, fica fora). */
+  snapshotHistorico(): HistoricoSnapshot {
+    const salas: Record<string, Message[]> = {};
+    for (const [nome, msgs] of this.rooms) salas[nome] = [...msgs];
+    return { salas, nextId: this.nextId };
+  }
+
+  /**
+   * Mescla o histórico persistido (outra instância/cold start) com o
+   * desta instância: união de salas e mensagens por id — a versão
+   * persistida vence em id repetido (ex.: seed demo regenerado a cada
+   * boot não sobrescreve o histórico real já salvo).
+   */
+  mesclarHistorico(externo: HistoricoSnapshot | null | undefined): void {
+    if (!externo || typeof externo !== "object") return;
+    for (const [nome, msgs] of Object.entries(externo.salas ?? {})) {
+      if (!Array.isArray(msgs)) continue;
+      const porId = new Map<number, Message>();
+      for (const m of this.rooms.get(nome) ?? []) porId.set(m.id, m);
+      for (const m of msgs)
+        if (m && typeof m.id === "number" && typeof m.text === "string")
+          porId.set(m.id, { ...m, room: nome });
+      const lista = [...porId.values()].sort((a, b) => a.id - b.id);
+      this.rooms.set(nome, lista.slice(-HISTORY_LIMIT));
+    }
+    const maiorId = Math.max(0, ...[...this.rooms.values()].flat().map((m) => m.id));
+    this.nextId = Math.max(this.nextId, externo.nextId ?? 1, maiorId + 1);
   }
 
   roomNames(): string[] {

@@ -5,6 +5,7 @@ import { randomUUID } from "crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import { ChatManager, ChatError } from "./chat";
 import { AuthManager, AuthError } from "./auth";
+import type { AuthPersistence } from "./blob-auth";
 
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
 const MIME: Record<string, string> = {
@@ -19,7 +20,7 @@ interface Client {
   alive: boolean;
 }
 
-export function createChatServer(manager = new ChatManager(), auth = new AuthManager()) {
+export function createChatServer(manager = new ChatManager(), auth = new AuthManager(), persistence?: AuthPersistence) {
   const clients = new Map<string, Client>();
   const instanciaId = randomUUID().slice(0, 8);
 
@@ -52,6 +53,7 @@ export function createChatServer(manager = new ChatManager(), auth = new AuthMan
       res.end(JSON.stringify({
         ok: true, servico: "chat-tempo-real",
         ambiente: process.env.VERCEL ? "vercel" : "local",
+        persistencia: persistence ? "vercel-blob" : "local",
         instancia: instanciaId,
         online: manager.presence().filter((u) => u.online).length,
         salas: manager.roomNames(),
@@ -83,8 +85,13 @@ export function createChatServer(manager = new ChatManager(), auth = new AuthMan
         else partes.push(chunk);
       });
       req.on("end", () => {
-        try { resolve(JSON.parse(Buffer.concat(partes).toString() || "{}")); }
-        catch { reject(new AuthError("JSON inválido.")); }
+        try {
+          const parsed = JSON.parse(Buffer.concat(partes).toString() || "{}");
+          // null/array/string viravam 500 ao ler corpo.nick
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+            return reject(new AuthError("Corpo da requisição precisa ser um objeto JSON."));
+          resolve(parsed);
+        } catch { reject(new AuthError("JSON inválido.")); }
       });
       req.on("error", reject);
     });
@@ -97,11 +104,13 @@ export function createChatServer(manager = new ChatManager(), auth = new AuthMan
 
   async function handleAuth(req: http.IncomingMessage, res: http.ServerResponse, rota: string): Promise<void> {
     try {
+      if (persistence) await persistence.carregar(auth);
       if (req.method === "POST" && (rota === "/api/auth/register" || rota === "/api/auth/login")) {
         const corpo = await lerCorpo(req);
         const resultado = rota.endsWith("register")
           ? auth.registrar(corpo.nick, corpo.senha)
           : auth.login(corpo.nick, corpo.senha);
+        if (persistence) await persistence.salvar(auth);
         json(res, rota.endsWith("register") ? 201 : 200, resultado);
         return;
       }
@@ -112,6 +121,7 @@ export function createChatServer(manager = new ChatManager(), auth = new AuthMan
       }
       if (req.method === "POST" && rota === "/api/auth/logout") {
         auth.logout(tokenDoHeader(req));
+        if (persistence) await persistence.salvar(auth);
         return json(res, 200, { ok: true });
       }
       json(res, 404, { erro: "Rota não encontrada." });
@@ -158,16 +168,23 @@ export function createChatServer(manager = new ChatManager(), auth = new AuthMan
 
     ws.on("pong", () => { client.alive = true; });
 
-    ws.on("message", (data) => {
+    ws.on("message", async (data) => {
       let msg: Record<string, unknown>;
       try {
-        msg = JSON.parse(data.toString());
+        const parsed = JSON.parse(data.toString());
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+          return send(client, { type: "error", message: "Mensagem precisa ser um objeto JSON." });
+        msg = parsed;
       } catch {
         return send(client, { type: "error", message: "Mensagem fora do formato JSON." });
       }
       try {
         switch (msg.type) {
           case "join": {
+            if (persistence) {
+              await persistence.carregar(auth);
+              await persistence.carregarHistorico(manager);
+            }
             const conta = auth.autenticar(msg.token);
             if (!conta) throw new ChatError("Precisa entrar com tua conta primeiro (login ou criar conta).");
             // Reconexão da MESMA aba (ex.: função atingiu o limite de duração
@@ -202,6 +219,10 @@ export function createChatServer(manager = new ChatManager(), auth = new AuthMan
           case "message": {
             const message = manager.sendMessage(client.id, msg.text);
             broadcastRoom(message.room, { type: "message", message });
+            // Persiste o histórico no Blob (falha aqui não desfaz a
+            // mensagem já entregue; só registra).
+            if (persistence)
+              await persistence.salvarHistorico(manager).catch((e) => console.error("salvarHistorico:", e));
             break;
           }
           case "typing": {
@@ -228,6 +249,8 @@ export function createChatServer(manager = new ChatManager(), auth = new AuthMan
             if (!manager.getUser(client.id)?.online)
               throw new ChatError("Você ainda não entrou no chat.");
             const room = manager.createRoom(msg.room);
+            if (persistence)
+              await persistence.salvarHistorico(manager).catch((e) => console.error("salvarHistorico:", e));
             broadcastAll({ type: "rooms", rooms: manager.roomsInfo() });
             send(client, { type: "room-created", room });
             break;
