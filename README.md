@@ -10,11 +10,11 @@ npm start        # compila e sobe em http://localhost:4103
 npm test         # compila + roda os testes (núcleo + integração WebSocket)
 ```
 
-Abre `http://localhost:4103`, **cria tua conta** (apelido + senha) ou faz login e senta no balcão. Sala direta: `http://localhost:4103/?room=dev` (a identidade vem da conta, não da URL). Pra testar com outra pessoa na mesma rede, troca `localhost` pelo IP da máquina. Variável `PORT` muda a porta (padrão 4103).
+Abra `http://localhost:4103`, **crie sua conta** (apelido + senha) ou faça login para entrar. Sala direta: `http://localhost:4103/?room=dev` (a identidade vem da conta, não da URL). Para testar com outra pessoa na mesma rede, troque `localhost` pelo IP da máquina. A variável `PORT` muda a porta (padrão 4103).
 
-## Conta e login 🔐
+## Conta e login
 
-- **Criar conta / entrar** com apelido + senha; o apelido vira identidade da conta — registrou, ninguém entra com ele sem a senha (acabou o impersonation de nick)
+- **Criar conta / entrar** com apelido + senha; o apelido vira identidade da conta — depois de registrado, ninguém entra com ele sem a senha, então não dá para se passar por outra pessoa usando o mesmo apelido
 - Auth **no servidor local**: senha com **scrypt + salt por conta**, sessão com token aleatório (no disco fica só o SHA-256 do token), validade de 7 dias
 - Contas/sessões persistem em `data/contas.json` (fora do Git; `CHAT_DATA_FILE` muda o caminho) — reiniciar o servidor não apaga conta nem derruba login
 - WebSocket só entra com token válido; nick mandado pelo cliente é ignorado, mensagem/presença carregam o `accountId` da conta; mesma conta não fica online em duas janelas
@@ -23,13 +23,13 @@ Abre `http://localhost:4103`, **cria tua conta** (apelido + senha) ou faz login 
 ## Funcionalidades
 
 - **Salas**: geral, dev, games, musica + criar sala nova pelo botão `+`; mensagens isoladas por sala
-- **Presença online/offline**: lista de quem tá online (e em qual sala) e quem saiu, com horário da última vez visto; avisos de entrada/saída na conversa
+- **Presença online/offline**: lista de quem está online (e em qual sala) e quem saiu, com horário da última vez visto; avisos de entrada/saída na conversa
 - **Histórico** das últimas 50 mensagens ao entrar/trocar de sala (com mensagens demo de boas-vindas)
 - **"Está digitando…"** em tempo real
 - Apelido único **por conta registrada** e entre os online; validação de apelido, sala e tamanho da mensagem (500 caracteres)
 - **Anti-flood**: máximo de 10 mensagens a cada 10 segundos por pessoa
-- **Reconexão automática** no front com espera progressiva; heartbeat no servidor derruba conexão morta pra presença não mentir
-- Contador de caracteres, Enter pra enviar, layout responsivo
+- **Reconexão automática** no front com espera progressiva; heartbeat no servidor derruba conexão morta para a presença não ficar errada
+- Contador de caracteres, Enter para enviar, layout responsivo
 
 ## Protocolo WebSocket (`/ws`, JSON)
 
@@ -53,22 +53,22 @@ public/        front (HTML/CSS/JS puro)
 tests/         testes do núcleo + integração com clientes WebSocket reais
 ```
 
-## Deploy na Vercel ☁️
+## Deploy na Vercel
 
-Adaptado pra rodar como **uma Vercel Function** (Fluid compute, que aceita WebSocket):
+Adaptado para rodar como **uma Vercel Function** (Fluid compute, que aceita WebSocket):
 
-- `api/server.ts` exporta o mesmo servidor HTTP+WS; `vercel.json` faz rewrite de `/ws`, `/api/auth/*` e `/api/health` pra essa função (`?rota=...`), e os estáticos de `public/` são servidos pelo CDN — identidade visual intacta
+- `api/server.ts` exporta o mesmo servidor HTTP+WS; `vercel.json` faz rewrite de `/ws`, `/api/auth/*` e `/api/health` para essa função (`?rota=...`), e os estáticos de `public/` são servidos pelo CDN — identidade visual intacta
 - `maxDuration: 300` (máximo do plano gratuito): a conexão **fecha quando a função atinge o limite** — o front reconecta sozinho com espera progressiva, reentra na mesma sala com o token, recarrega o histórico e continua a conversa, sem spam de "entrou/saiu" (flag `reconexao`) e sem ser barrado como "outra janela" (id da aba em `sessionStorage`; outra aba de verdade continua recusada). Tem teste simulando a queda: `tests/reconexao.test.mjs`
 - Front usa `wss://` em HTTPS automaticamente; mensagem digitada offline não se perde
-- `GET /api/health` mostra `ambiente` e `instancia` (id do processo) pra enxergar troca de instância
+- `GET /api/health` mostra `ambiente` e `instancia` (id do processo) para ver a troca de instância
 
 ### Limitação honesta entre instâncias (fallback atual)
 
-**Contas, sessões, salas e histórico persistem em Blob privado** (`src/blob-auth.ts`, mesmo padrão do encurtador: conta/sessão uma entidade por blob, histórico em `chat/historico.json`; recarrega antes de autenticar/entrar e grava antes de responder) — conta criada numa instância loga em qualquer outra, logout vale pra todas e o histórico sobrevive a cold start/redeploy. Isso foi corrigido depois que o teste real sob carga mostrou login quebrando entre instâncias. O que continua **por instância**: presença e entrega ao vivo — sob carga, uma conexão nova pode cair em outra instância e não ver quem tá online na primeira em tempo real (ao entrar/recarregar, o histórico persistido aparece). É demonstração, não produção.
+**Contas, sessões, salas e histórico persistem em Blob privado** (`src/blob-auth.ts`, mesmo padrão do encurtador: conta/sessão uma entidade por blob, histórico em `chat/historico.json`; recarrega antes de autenticar/entrar e grava antes de responder) — conta criada em uma instância faz login em qualquer outra, o logout vale para todas e o histórico sobrevive a cold start/redeploy. Isso foi corrigido depois que o teste real sob carga mostrou login quebrando entre instâncias. O que continua **por instância**: presença e entrega ao vivo — sob carga, uma conexão nova pode cair em outra instância e não ver quem está online na primeira em tempo real (ao entrar/recarregar, o histórico persistido aparece). É demonstração, não produção.
 
-**Upgrade viável e gratuito** (não provisionado — exige o dono da conta aceitar os termos no Marketplace): **Upstash Redis** (plano free) via Vercel Marketplace, movendo presença pra sorted set com heartbeat e mensagens pra pub/sub/streams entre instâncias (contas/histórico já persistem no Blob), como a própria doc da Vercel recomenda. O código já separa núcleo (`chat.ts`), auth (`auth.ts`) e transporte (`app.ts`) pra essa troca ser localizada.
+**Upgrade viável e gratuito** (não provisionado — exige o dono da conta aceitar os termos no Marketplace): **Upstash Redis** (plano gratuito) via Vercel Marketplace, movendo a presença para um sorted set com heartbeat e as mensagens para pub/sub/streams entre instâncias (contas/histórico já persistem no Blob), como a própria documentação da Vercel recomenda. O código já separa núcleo (`chat.ts`), auth (`auth.ts`) e transporte (`app.ts`) para essa troca ser localizada.
 
 ## Limitações honestas
 
 - Presença vive **só na memória da instância** (efêmera por natureza). Contas/histórico: local em `data/contas.json` + memória; na Vercel, Blob privado quando o store está conectado (`BLOB_READ_WRITE_TOKEN`), senão `/tmp` efêmero.
-- Um processo/instância só: pra escalar pra várias máquinas precisaria de pub/sub (ex.: Redis) entre instâncias — ver seção Vercel acima.
+- Um processo/instância só: para escalar para várias máquinas, seria preciso de pub/sub (ex.: Redis) entre instâncias — ver seção Vercel acima.
