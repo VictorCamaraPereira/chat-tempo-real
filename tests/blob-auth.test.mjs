@@ -154,3 +154,35 @@ test("histórico e sala criada sobrevivem à troca de instância (Blob)", async 
     await new Promise((r) => a.server.close(r));
   }
 });
+
+test("limpeza única apaga contas/sessões/salas/mensagens e não repete", async () => {
+  const backend = fakeBackend();
+  backend.blobs.set("chat/contas/teste.json", JSON.stringify({ id: "1", nick: "Teste", salt: "00", hash: "00", criadoEm: "2026-12-18T00:00:00.000Z" }));
+  backend.blobs.set("chat/sessoes/abc.json", JSON.stringify({ tokenHash: "abc", contaId: "1", expiraEm: Date.now() + 100000 }));
+  backend.blobs.set("chat/historico.json", JSON.stringify({
+    salas: {
+      geral: [{ id: 1, room: "geral", nick: "Bia", text: "oi", at: "2026-12-18T00:00:00.000Z" }],
+      "qa-teste-689950": [{ id: 2, room: "qa-teste-689950", nick: "Teste", text: "x", at: "2026-12-18T00:00:00.000Z" }],
+    },
+    nextId: 3,
+  }));
+  const persistence = createBlobAuthPersistence(backend);
+  const auth = new AuthManager(null);
+  const manager = new ChatManager(true); // com seed demo, pra provar o reset
+  const relatorio = await persistence.limparUmaVez(auth, manager);
+  assert.equal(relatorio.contasApagadas, 1);
+  assert.equal(relatorio.sessoesApagadas, 1);
+  assert.deepEqual(relatorio.salasApagadas.sort(), ["geral", "qa-teste-689950"]);
+  assert.equal(relatorio.mensagensApagadas, 2);
+  assert.equal(relatorio.blobsRestantes, 0);
+  assert.deepEqual([...backend.blobs.keys()], ["chat-meta/limpeza-2026-12-21.json"]);
+  assert.deepEqual(manager.roomNames(), ["geral", "dev", "games", "musica"]);
+  assert.equal(manager.history("geral").length, 0);
+  assert.equal(auth.totalContas(), 0);
+
+  // dado criado DEPOIS da limpeza não é apagado numa segunda chamada
+  backend.blobs.set("chat/contas/nova.json", JSON.stringify({ id: "2", nick: "Nova", salt: "00", hash: "00", criadoEm: "2026-12-21T00:00:00.000Z" }));
+  const deNovo = await persistence.limparUmaVez(auth, manager);
+  assert.equal(deNovo.feitaEm, relatorio.feitaEm);
+  assert.ok(backend.blobs.has("chat/contas/nova.json"));
+});

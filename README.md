@@ -24,7 +24,7 @@ Abra `http://localhost:4103`, **crie sua conta** (apelido + senha) ou faça logi
 
 - **Salas**: geral, dev, games, musica + criar sala nova pelo botão `+`; mensagens isoladas por sala
 - **Presença online/offline**: lista de quem está online (e em qual sala) e quem saiu, com horário da última vez visto; avisos de entrada/saída na conversa
-- **Histórico** das últimas 50 mensagens ao entrar/trocar de sala (com mensagens demo de boas-vindas)
+- **Histórico** das últimas 50 mensagens ao entrar/trocar de sala (produção sem mensagens demo: sala nasce vazia)
 - **"Está digitando…"** em tempo real
 - Apelido único **por conta registrada** e entre os online; validação de apelido, sala e tamanho da mensagem (500 caracteres)
 - **Anti-flood**: máximo de 10 mensagens a cada 10 segundos por pessoa

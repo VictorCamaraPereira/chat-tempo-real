@@ -20,9 +20,22 @@ interface Client {
   alive: boolean;
 }
 
-export function createChatServer(manager = new ChatManager(), auth = new AuthManager(), persistence?: AuthPersistence) {
+export function createChatServer(manager = new ChatManager(false), auth = new AuthManager(), persistence?: AuthPersistence) {
   const clients = new Map<string, Client>();
   const instanciaId = randomUUID().slice(0, 8);
+
+  // Limpeza única de 21/12/2026 (contas/salas/mensagens de teste): roda
+  // na primeira requisição desta instância, antes de qualquer leitura do
+  // Blob, e o marcador no Blob impede repetir em instância nova.
+  let limpeza: Promise<unknown> | null = null;
+  const garantirLimpeza = (): Promise<unknown> => {
+    if (!persistence) return Promise.resolve(null);
+    limpeza ??= persistence.limparUmaVez(auth, manager).catch((e) => {
+      limpeza = null; // falhou: próxima requisição tenta de novo
+      throw e;
+    });
+    return limpeza;
+  };
 
   // Na Vercel tudo cai numa função só (api/server.ts) via rewrite com
   // ?rota=... — aqui traduzimos de volta pras rotas de sempre. Local, a
@@ -43,21 +56,30 @@ export function createChatServer(manager = new ChatManager(), auth = new AuthMan
       "/style.css": "style.css", "/app.js": "app.js",
     };
     if (pathname.startsWith("/api/auth/")) {
-      handleAuth(req, res, pathname).catch(() => {
-        if (!res.headersSent) json(res, 500, { erro: "Erro interno do servidor." });
-      });
+      garantirLimpeza()
+        .then(() => handleAuth(req, res, pathname))
+        .catch(() => {
+          if (!res.headersSent) json(res, 500, { erro: "Erro interno do servidor." });
+        });
       return;
     }
     if (req.method === "GET" && pathname === "/api/health") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({
-        ok: true, servico: "chat-tempo-real",
-        ambiente: process.env.VERCEL ? "vercel" : "local",
-        persistencia: persistence ? "vercel-blob" : "local",
-        instancia: instanciaId,
-        online: manager.presence().filter((u) => u.online).length,
-        salas: manager.roomNames(),
-      }));
+      garantirLimpeza()
+        .then((relatorio) => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            ok: true, servico: "chat-tempo-real",
+            ambiente: process.env.VERCEL ? "vercel" : "local",
+            persistencia: persistence ? "vercel-blob" : "local",
+            instancia: instanciaId,
+            online: manager.presence().filter((u) => u.online).length,
+            salas: manager.roomNames(),
+            salasInfo: manager.roomsInfo(),
+            contas: auth.totalContas(),
+            limpeza: relatorio,
+          }));
+        })
+        .catch(() => json(res, 500, { erro: "Erro interno do servidor." }));
       return;
     }
     if (req.method === "GET" && staticMap[pathname]) {
@@ -182,6 +204,7 @@ export function createChatServer(manager = new ChatManager(), auth = new AuthMan
         switch (msg.type) {
           case "join": {
             if (persistence) {
+              await garantirLimpeza();
               await persistence.carregar(auth);
               await persistence.carregarHistorico(manager);
             }

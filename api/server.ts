@@ -9,12 +9,15 @@
  * instâncias/cold starts; sem o token, cai pra memória//tmp.
  */
 import { createChatServer } from "../src/app";
+import { ChatManager } from "../src/chat";
 import { createBlobAuthPersistence } from "../src/blob-auth";
 
 const persistence = process.env.BLOB_READ_WRITE_TOKEN
   ? createBlobAuthPersistence()
   : undefined;
 
-const { server } = createChatServer(undefined, undefined, persistence);
+// Sem seed demo em produção: sala geral nasce vazia, sem mensagem
+// fictícia (Bia/Ana/Rafa) ressuscitando a cada cold start.
+const { server } = createChatServer(new ChatManager(false), undefined, persistence);
 
 export default server;

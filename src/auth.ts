@@ -165,6 +165,13 @@ export class AuthManager {
     return this.contas.size;
   }
 
+  /** Apaga todas as contas e sessões (memória + arquivo local). */
+  reset(): void {
+    this.contas.clear();
+    this.sessoes.clear();
+    this.salvar();
+  }
+
   /** Snapshot serializável — é o que a persistência externa (Blob) grava. */
   snapshot(): { contas: Conta[]; sessoes: Sessao[] } {
     return { contas: [...this.contas.values()], sessoes: [...this.sessoes.values()] };

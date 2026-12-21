@@ -124,6 +124,15 @@ export class ChatManager {
     this.nextId = Math.max(this.nextId, externo.nextId ?? 1, maiorId + 1);
   }
 
+  /** Zera salas/mensagens/presença em memória: só as salas padrão, vazias. */
+  reset(): void {
+    this.users.clear();
+    this.sentAt.clear();
+    this.rooms.clear();
+    for (const room of DEFAULT_ROOMS) this.rooms.set(room, []);
+    this.nextId = 1;
+  }
+
   roomNames(): string[] {
     return [...this.rooms.keys()];
   }

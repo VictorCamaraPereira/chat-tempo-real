@@ -33,7 +33,7 @@ export const vercelBlobBackend: BlobBackend = {
     return out;
   },
   async read(pathname) {
-    const result = await get(pathname, { access: "private" });
+    const result = await get(pathname, { access: "private", useCache: false });
     if (!result || result.statusCode !== 200 || !result.stream) return null;
     return await new Response(result.stream as never).text();
   },
@@ -56,9 +56,24 @@ export interface AuthPersistence {
   salvar(auth: AuthManager): Promise<void>;
   carregarHistorico(manager: ChatManager): Promise<void>;
   salvarHistorico(manager: ChatManager): Promise<void>;
+  limparUmaVez(auth: AuthManager, manager: ChatManager): Promise<LimpezaRelatorio>;
+}
+
+export interface LimpezaRelatorio {
+  feitaEm: string;
+  contasApagadas: number;
+  sessoesApagadas: number;
+  salasApagadas: string[];
+  mensagensApagadas: number;
+  blobsApagados: number;
+  blobsRestantes: number;
 }
 
 const HISTORICO_PATH = `${PREFIX}historico.json`;
+// Marcador FORA do prefixo chat/: a limpeza roda uma vez só (21/12/2026,
+// pedido do dono pra zerar contas/salas/mensagens de teste) e nunca
+// apaga dado criado depois dela.
+const LIMPEZA_MARKER = "chat-meta/limpeza-2026-12-21.json";
 
 function snapshotToEntities(auth: AuthManager): Map<string, string> {
   const { contas, sessoes } = auth.snapshot();
@@ -139,6 +154,45 @@ export function createBlobAuthPersistence(backend: BlobBackend = vercelBlobBacke
           try { manager.mesclarHistorico(JSON.parse(raw) as HistoricoSnapshot); } catch { /* idem */ }
         }
         await backend.write(HISTORICO_PATH, JSON.stringify(manager.snapshotHistorico()));
+      });
+    },
+    limparUmaVez(auth, manager) {
+      return serializar(async () => {
+        const marcador = await backend.read(LIMPEZA_MARKER);
+        if (marcador) {
+          try { return JSON.parse(marcador) as LimpezaRelatorio; } catch { /* refaz abaixo */ }
+        }
+        const pathnames = await backend.listAll(PREFIX);
+        const contas = pathnames.filter((p) => p.startsWith(`${PREFIX}contas/`)).length;
+        const sessoes = pathnames.filter((p) => p.startsWith(`${PREFIX}sessoes/`)).length;
+        let salas: string[] = [];
+        let mensagens = 0;
+        const historicoRaw = await backend.read(HISTORICO_PATH);
+        if (historicoRaw) {
+          try {
+            const historico = JSON.parse(historicoRaw) as HistoricoSnapshot;
+            salas = Object.keys(historico.salas ?? {});
+            mensagens = Object.values(historico.salas ?? {})
+              .reduce((total, msgs) => total + (Array.isArray(msgs) ? msgs.length : 0), 0);
+          } catch { /* histórico corrompido: apaga do mesmo jeito */ }
+        }
+        for (let i = 0; i < pathnames.length; i += 100)
+          await backend.remove(pathnames.slice(i, i + 100));
+        const restantes = await backend.listAll(PREFIX);
+        auth.reset();
+        manager.reset();
+        ultimoConhecido = new Map();
+        const relatorio: LimpezaRelatorio = {
+          feitaEm: new Date().toISOString(),
+          contasApagadas: contas,
+          sessoesApagadas: sessoes,
+          salasApagadas: salas,
+          mensagensApagadas: mensagens,
+          blobsApagados: pathnames.length,
+          blobsRestantes: restantes.length,
+        };
+        await backend.write(LIMPEZA_MARKER, JSON.stringify(relatorio));
+        return relatorio;
       });
     },
   };
