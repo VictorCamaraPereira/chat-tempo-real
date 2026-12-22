@@ -51,10 +51,17 @@ function cliente() {
 async function registrar(nick) {
   const r = await fetch(base + "/api/auth/register", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ nick, senha: "senha-de-teste-1" }),
+    body: JSON.stringify({ nick, senha: "senha-de-teste-1", email: nick.toLowerCase() + "@teste.local", telefone: "(11) 99999-0020", aceitouTermos: true }),
   });
   assert.equal(r.status, 201);
-  return (await r.json()).token;
+  const dados = await r.json();
+  if (!dados.pendenteVerificacao) return dados.token;
+  const v = await fetch(base + "/api/auth/verify-email", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ nick, codigo: dados.codigoDev }),
+  });
+  assert.equal(v.status, 200);
+  return (await v.json()).token;
 }
 
 async function entrar(nick, room = "geral") {
@@ -211,4 +218,51 @@ test("responder, editar e apagar em tempo real (e só o dono mexe)", async () =>
   const respostaHist = welcome.history.find((m) => m.id === resposta.id);
   assert.equal(respostaHist.replyTo.text, "Mensagem apagada");
   a.fechar(); b.fechar();
+});
+
+test("PV em tempo real: abre clicando na pessoa, terceiro não ouve, aviso de não lida", async () => {
+  const { c: a, welcome: wa } = await entrar("Nina");
+  const { c: b, welcome: wb } = await entrar("Otavio");
+  const { c: c } = await entrar("Paula");
+  await a.esperar("message"); await a.esperar("message"); // Otavio e Paula entraram
+  await b.esperar("message"); // Paula entrou
+  a.enviar({ type: "open-dm", accountId: wb.you.accountId });
+  const trocou = await a.esperar("switched");
+  assert.ok(trocou.room.startsWith("dm:"));
+  assert.equal(trocou.dm.participantes.length, 2);
+  a.enviar({ type: "message", text: "segredo nosso" });
+  await a.esperar("message");
+  // Otavio (no geral) recebe aviso de PV; Paula não recebe nada do PV
+  const aviso = await b.esperar("dm-message");
+  assert.equal(aviso.message.text, "segredo nosso");
+  assert.equal(aviso.dms[0].outro.nick, "Nina");
+  const paulaOuviu = await Promise.race([
+    c.esperar("dm-message", 500).then(() => true).catch(() => false),
+  ]);
+  assert.equal(paulaOuviu, false);
+  // Paula tentando entrar no PV alheio é barrada
+  c.enviar({ type: "switch-room", room: trocou.room });
+  assert.match((await c.esperar("error")).message, /não é tua/);
+  // Otavio abre o PV e vê o histórico
+  b.enviar({ type: "open-dm", accountId: wa.you.accountId });
+  const entrou = await b.esperar("switched");
+  assert.ok(entrou.history.some((m) => m.text === "segredo nosso"));
+  a.fechar(); b.fechar(); c.fechar();
+});
+
+test("PWA: manifest, service worker e ícones servidos", async () => {
+  const manifest = await (await fetch(base + "/manifest.webmanifest")).json();
+  assert.equal(manifest.display, "standalone");
+  assert.ok(manifest.icons.some((i) => i.sizes === "512x512"));
+  assert.ok(manifest.icons.some((i) => i.purpose === "maskable"));
+  const sw = await (await fetch(base + "/sw.js")).text();
+  assert.match(sw, /lanchonete-v\d+/);
+  for (const icone of ["/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png"]) {
+    const r = await fetch(base + icone);
+    assert.equal(r.status, 200, icone);
+    assert.match(r.headers.get("content-type"), /image\/png/);
+  }
+  const home = await (await fetch(base + "/")).text();
+  assert.match(home, /rel="manifest"/);
+  assert.match(home, /theme-color/);
 });

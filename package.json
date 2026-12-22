@@ -3,7 +3,7 @@
     "ws": "^8.18.0",
     "@vercel/blob": "^3.0.0"
   },
-  "description": "Chat em tempo real com salas e presença — Node + TypeScript + WebSocket",
+  "description": "Chat em tempo real com salas e presen\u00e7a \u2014 Node + TypeScript + WebSocket",
   "devDependencies": {
     "@types/node": "^22.10.0",
     "@types/ws": "^8.5.13",
@@ -17,7 +17,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "npm run build && node dist/server.js",
-    "test": "npm run build && node --test tests/*.test.mjs"
+    "test": "npm run build && CHAT_EMAIL_DEV=1 node --test tests/*.test.mjs"
   },
   "type": "commonjs",
   "version": "1.0.0"

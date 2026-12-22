@@ -1,14 +1,50 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
-    "api/server.ts": { "maxDuration": 300 }
+    "api/server.ts": {
+      "maxDuration": 300
+    }
   },
   "rewrites": [
-    { "source": "/ws", "destination": "/api/server?rota=ws" },
-    { "source": "/api/auth/register", "destination": "/api/server?rota=auth-register" },
-    { "source": "/api/auth/login", "destination": "/api/server?rota=auth-login" },
-    { "source": "/api/auth/me", "destination": "/api/server?rota=auth-me" },
-    { "source": "/api/auth/logout", "destination": "/api/server?rota=auth-logout" },
-    { "source": "/api/health", "destination": "/api/server?rota=health" }
+    {
+      "source": "/ws",
+      "destination": "/api/server?rota=ws"
+    },
+    {
+      "source": "/api/auth/register",
+      "destination": "/api/server?rota=auth-register"
+    },
+    {
+      "source": "/api/auth/login",
+      "destination": "/api/server?rota=auth-login"
+    },
+    {
+      "source": "/api/auth/me",
+      "destination": "/api/server?rota=auth-me"
+    },
+    {
+      "source": "/api/auth/logout",
+      "destination": "/api/server?rota=auth-logout"
+    },
+    {
+      "source": "/api/health",
+      "destination": "/api/server?rota=health"
+    },
+    {
+      "source": "/api/auth/verify-email",
+      "destination": "/api/server?rota=auth-verify"
+    },
+    {
+      "source": "/api/auth/resend-code",
+      "destination": "/api/server?rota=auth-resend"
+    },
+    {
+      "source": "/api/auth/avatar",
+      "destination": "/api/server?rota=auth-avatar"
+    },
+    {
+      "source": "/api/auth/atualizar-cadastro",
+      "destination": "/api/server?rota=auth-atualizar"
+    }
   ]
 }

@@ -90,3 +90,48 @@ footer{text-align:center;padding:12px;font-size:12.5px;font-style:italic;color:#
 .aba.ativa{background:var(--teal);color:var(--creme)}
 .minha-conta{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:14px}
 #sair{margin-left:auto;background:var(--cereja);color:#fff;border:none;border-radius:14px;padding:4px 13px;font-weight:bold;cursor:pointer}
+
+/* foto de perfil, PV e PWA */
+#instalar{background:#ffd166;color:var(--teal-escuro);border:none;border-radius:20px;
+  padding:6px 14px;font-weight:bold;cursor:pointer;font-size:13px}
+.botao-link{background:transparent!important;color:var(--teal-escuro)!important;
+  font-size:14px!important;padding:8px!important;text-decoration:underline}
+#codigo{font-size:28px;text-align:center;letter-spacing:8px;font-family:'Courier New',monospace}
+.avatar{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;
+  background:var(--cereja);color:#fff;font-weight:bold;font-size:15px;overflow:hidden;
+  flex:none;border:2px solid var(--teal);padding:0}
+.avatar img{width:100%;height:100%;object-fit:cover;display:block}
+button.avatar{cursor:pointer}
+#minha-foto{cursor:pointer}
+#minha-foto::after{content:"✏️";position:absolute;margin:18px 0 0 18px;font-size:11px}
+.minha-conta{position:relative}
+.msg .cabeca{display:flex;align-items:center;gap:8px}
+.msg .cabeca .quem{cursor:pointer}
+#presenca li{display:flex;align-items:center;gap:8px;cursor:pointer;border-radius:8px}
+#presenca li:hover{background:rgba(255,255,255,.6)}
+#presenca li .info{flex:1;min-width:0}
+#presenca small{margin-left:0}
+#conversas li{padding:8px 10px;border-radius:8px;cursor:pointer;display:flex;align-items:center;gap:9px}
+#conversas li:hover{background:rgba(255,255,255,.6)}
+#conversas li.ativa{background:var(--teal);color:var(--creme)}
+#conversas .info{flex:1;min-width:0}
+#conversas .nome{font-weight:bold;display:block}
+#conversas .ultima{display:block;font-size:12px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#conversas .nao-lida{background:var(--cereja);color:#fff;border-radius:50%;min-width:20px;height:20px;
+  display:grid;place-items:center;font-size:12px;font-weight:bold;padding:0 5px}
+#conversas .vazio{cursor:default;font-style:italic;font-size:13px;opacity:.7}
+.dica{font-size:11px;font-style:italic;font-weight:normal}
+.canal{border:2px solid var(--teal);border-radius:8px;margin:0 0 12px;padding:8px 12px;text-align:left}
+.canal legend{font-weight:bold;font-size:13px;color:var(--teal-escuro);padding:0 6px}
+.canal label{display:inline-flex;align-items:center;gap:6px;margin-right:16px;cursor:pointer}
+.canal input{width:auto!important;margin:0!important}
+.termos{display:flex;gap:9px;align-items:flex-start;text-align:left;font-size:14px;margin:0 0 14px;cursor:pointer}
+.termos input{width:20px!important;height:20px;margin:1px 0 0!important;flex:none}
+.termos .botao-link{padding:0!important;font-size:14px!important}
+#dialogo-termos{border:3px solid var(--teal);border-radius:14px;max-width:520px;width:calc(100% - 40px);
+  background:var(--creme);color:var(--tinta);padding:24px}
+#dialogo-termos::backdrop{background:rgba(10,79,75,.55)}
+#dialogo-termos h2{font-family:Georgia,serif;font-style:italic;color:var(--teal-escuro);margin-top:0}
+.termos-texto{max-height:55dvh;overflow-y:auto;font-size:14.5px;line-height:1.5}
+#fechar-termos{background:var(--cereja);color:#fff;font-weight:bold;border:none;border-radius:8px;
+  padding:12px;width:100%;cursor:pointer;font-size:16px;margin-top:14px}

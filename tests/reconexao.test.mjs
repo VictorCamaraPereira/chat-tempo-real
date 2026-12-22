@@ -19,10 +19,17 @@ const abertos = [];
 async function registrar(nick) {
   const r = await fetch(base + "/api/auth/register", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ nick, senha: "senha-de-teste-1" }),
+    body: JSON.stringify({ nick, senha: "senha-de-teste-1", email: nick.toLowerCase() + "@teste.local", telefone: "(11) 99999-0020", aceitouTermos: true }),
   });
   assert.equal(r.status, 201);
-  return (await r.json()).token;
+  const dados = await r.json();
+  if (!dados.pendenteVerificacao) return dados.token;
+  const v = await fetch(base + "/api/auth/verify-email", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ nick, codigo: dados.codigoDev }),
+  });
+  assert.equal(v.status, 200);
+  return (await v.json()).token;
 }
 
 /** Cliente que imita o front: join com token+instância, reconecta no close. */

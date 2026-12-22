@@ -7,6 +7,7 @@ export interface User {
   /** id da aba (sessionStorage) — reconexão da mesma aba pode assumir a conexão velha */
   clientInstanceId?: string;
   nick: string;
+  avatar?: string;
   room: string;
   online: boolean;
   joinedAt: string;
@@ -25,6 +26,7 @@ export interface Message {
   room: string;
   nick: string;
   accountId?: string;
+  avatar?: string;
   text: string;
   at: string;
   system?: boolean;
@@ -70,15 +72,27 @@ export function validateMessage(raw: unknown): string {
   return text;
 }
 
+export interface DmInfo {
+  room: string;
+  participantes: { id: string; nick: string; avatar?: string }[];
+}
+
 export interface HistoricoSnapshot {
   salas: Record<string, Message[]>;
   nextId: number;
+  dms?: Record<string, DmInfo>;
+}
+
+/** Nome interno da sala de PV entre duas contas (ordem fixa). */
+export function dmRoomName(a: string, b: string): string {
+  return `dm:${[a, b].sort().join(":")}`;
 }
 
 export class ChatManager {
   private users = new Map<string, User>();
   private rooms = new Map<string, Message[]>();
   private sentAt = new Map<string, number[]>();
+  private dms = new Map<string, DmInfo>();
   private nextId = 1;
 
   constructor(seedDemo = true) {
@@ -101,8 +115,8 @@ export class ChatManager {
     this.pushMessage("dev", "Atendente", "Sala dev aberta: tragam seus bugs, a gente resolve no balcão.", new Date(agora - 50 * 60000));
   }
 
-  private pushMessage(room: string, nick: string, text: string, at = new Date(), system = false, accountId?: string, replyTo?: ReplyRef): Message {
-    const msg: Message = { id: this.nextId++, room, nick, accountId, text, at: at.toISOString(), system, replyTo, rev: 0 };
+  private pushMessage(room: string, nick: string, text: string, at = new Date(), system = false, accountId?: string, replyTo?: ReplyRef, avatar?: string): Message {
+    const msg: Message = { id: this.nextId++, room, nick, accountId, avatar, text, at: at.toISOString(), system, replyTo, rev: 0 };
     const list = this.rooms.get(room)!;
     list.push(msg);
     if (list.length > HISTORY_LIMIT) list.splice(0, list.length - HISTORY_LIMIT);
@@ -113,7 +127,9 @@ export class ChatManager {
   snapshotHistorico(): HistoricoSnapshot {
     const salas: Record<string, Message[]> = {};
     for (const [nome, msgs] of this.rooms) salas[nome] = [...msgs];
-    return { salas, nextId: this.nextId };
+    const dms: Record<string, DmInfo> = {};
+    for (const [nome, info] of this.dms) dms[nome] = info;
+    return { salas, nextId: this.nextId, dms };
   }
 
   /**
@@ -140,6 +156,11 @@ export class ChatManager {
       const lista = [...porId.values()].sort((a, b) => a.id - b.id);
       this.rooms.set(nome, lista.slice(-HISTORY_LIMIT));
     }
+    for (const [nome, info] of Object.entries(externo.dms ?? {}))
+      if (info?.participantes?.length === 2 && !this.dms.has(nome)) {
+        this.dms.set(nome, info);
+        if (!this.rooms.has(nome)) this.rooms.set(nome, []);
+      }
     const maiorId = Math.max(0, ...[...this.rooms.values()].flat().map((m) => m.id));
     this.nextId = Math.max(this.nextId, externo.nextId ?? 1, maiorId + 1);
   }
@@ -148,13 +169,14 @@ export class ChatManager {
   reset(): void {
     this.users.clear();
     this.sentAt.clear();
+    this.dms.clear();
     this.rooms.clear();
     for (const room of DEFAULT_ROOMS) this.rooms.set(room, []);
     this.nextId = 1;
   }
 
   roomNames(): string[] {
-    return [...this.rooms.keys()];
+    return [...this.rooms.keys()].filter((r) => !r.startsWith("dm:"));
   }
 
   roomsInfo() {
@@ -179,7 +201,7 @@ export class ChatManager {
     return list.slice(-limit);
   }
 
-  join(id: string, rawNick: unknown, rawRoom: unknown = "geral", accountId?: string, clientInstanceId?: string): User {
+  join(id: string, rawNick: unknown, rawRoom: unknown = "geral", accountId?: string, clientInstanceId?: string, avatar?: string): User {
     const nick = validateNick(rawNick);
     const room = validateRoom(rawRoom);
     if (!this.rooms.has(room)) throw new ChatError(`Sala "${room}" não existe. Crie ela primeiro.`);
@@ -194,7 +216,7 @@ export class ChatManager {
       if (!antigo.online && ChatManager.mesmaConta(antigo, nick, accountId))
         this.users.delete(antigo.id);
     const user: User = {
-      id, accountId, clientInstanceId, nick, room, online: true,
+      id, accountId, clientInstanceId, nick, avatar, room, online: true,
       joinedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(),
     };
     this.users.set(id, user);
@@ -218,6 +240,15 @@ export class ChatManager {
 
   switchRoom(id: string, rawRoom: unknown): { user: User; from: string } {
     const user = this.requireUser(id);
+    if (typeof rawRoom === "string" && rawRoom.startsWith("dm:")) {
+      const info = this.dms.get(rawRoom);
+      if (!info || !user.accountId || !info.participantes.some((p) => p.id === user.accountId))
+        throw new ChatError("Essa conversa privada não é tua, mano.");
+      const from = user.room;
+      user.room = rawRoom;
+      user.lastSeenAt = new Date().toISOString();
+      return { user, from };
+    }
     const room = validateRoom(rawRoom);
     if (!this.rooms.has(room)) throw new ChatError(`Sala "${room}" não existe.`);
     const from = user.room;
@@ -297,7 +328,7 @@ export class ChatManager {
     stamps.push(now);
     this.sentAt.set(id, stamps);
     user.lastSeenAt = new Date(now).toISOString();
-    return this.pushMessage(user.room, user.nick, text, new Date(now), false, user.accountId, replyTo);
+    return this.pushMessage(user.room, user.nick, text, new Date(now), false, user.accountId, replyTo, user.avatar);
   }
 
   private findMessage(room: string, rawId: unknown): Message | undefined {
@@ -342,6 +373,50 @@ export class ChatManager {
       if (outra.replyTo?.id === msg.id) outra.replyTo.text = "Mensagem apagada";
     user.lastSeenAt = new Date(now).toISOString();
     return msg;
+  }
+
+  /** Abre (ou reabre) o PV com outra conta e entra nele. */
+  openDm(id: string, outro: { id: string; nick: string; avatar?: string }): { user: User; from: string; room: string } {
+    const user = this.requireUser(id);
+    if (!user.accountId) throw new ChatError("Precisa de conta pra conversar no privado.");
+    if (outro.id === user.accountId) throw new ChatError("PV contigo mesmo não rola, mano.");
+    const room = dmRoomName(user.accountId, outro.id);
+    if (!this.rooms.has(room)) this.rooms.set(room, []);
+    this.dms.set(room, {
+      room,
+      participantes: [
+        { id: user.accountId, nick: user.nick, avatar: user.avatar },
+        { id: outro.id, nick: outro.nick, avatar: outro.avatar },
+      ],
+    });
+    const from = user.room;
+    user.room = room;
+    user.lastSeenAt = new Date().toISOString();
+    return { user, from, room };
+  }
+
+  /** PVs de uma conta, com quem é a conversa e a última mensagem. */
+  dmList(accountId?: string) {
+    if (!accountId) return [];
+    return [...this.dms.values()]
+      .filter((d) => d.participantes.some((p) => p.id === accountId))
+      .map((d) => {
+        const outro = d.participantes.find((p) => p.id !== accountId)!;
+        const msgs = this.rooms.get(d.room) ?? [];
+        const ultima = [...msgs].reverse().find((m) => !m.system);
+        return {
+          room: d.room,
+          outro,
+          ultimaMensagem: ultima
+            ? { nick: ultima.nick, text: ultima.deleted ? "Mensagem apagada" : ultima.text.slice(0, 60), at: ultima.at }
+            : null,
+        };
+      })
+      .sort((a, b) => (b.ultimaMensagem?.at ?? "").localeCompare(a.ultimaMensagem?.at ?? ""));
+  }
+
+  dmInfo(room: string): DmInfo | undefined {
+    return this.dms.get(room);
   }
 
   systemMessage(room: string, text: string): Message {

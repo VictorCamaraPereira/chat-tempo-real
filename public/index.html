@@ -4,38 +4,91 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Recado da Lanchonete — Chat em Tempo Real</title>
-<link rel="stylesheet" href="/style.css?v=3">
+<meta name="description" content="Chat em tempo real com salas, conversa privada, foto de perfil e presença. Instalável como aplicativo.">
+<meta name="theme-color" content="#0f6f6a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Lanchonete">
+<link rel="stylesheet" href="/style.css?v=4">
 </head>
 <body>
 <div class="xadrez" aria-hidden="true"></div>
 <header>
   <div class="letreiro"><span class="neon-letra">R</span>ecado da Lanchonete</div>
-  <p class="slogan">chat em tempo real · salas · quem tá online · desde 1957 (mentira, é portfólio)</p>
+  <p class="slogan">chat em tempo real · salas · PV · quem tá online · desde 1957 (mentira, é portfólio)</p>
+  <button id="instalar" type="button" hidden>📲 Instalar app</button>
   <span id="status" class="status conectando">conectando…</span>
 </header>
 
 <div id="entrada" class="entrada" hidden>
   <form id="form-entrada">
     <h2 id="entrada-titulo">Quem senta no balcão?</h2>
-    <p class="entrada-sub">Teu apelido é tua conta: registrou, ninguém entra com ele sem tua senha.</p>
+    <p class="entrada-sub">Teu apelido é tua conta: registrou com e-mail verificado, ninguém entra com ele sem tua senha.</p>
     <div class="abas" role="tablist" aria-label="Entrar ou criar conta">
       <button type="button" id="aba-login" class="aba ativa">Entrar</button>
       <button type="button" id="aba-criar" class="aba">Criar conta</button>
     </div>
     <input id="nick" maxlength="20" placeholder="seu apelido" autocomplete="username">
+    <input id="email" type="email" maxlength="120" placeholder="seu e-mail (pra verificar a conta)" autocomplete="email" hidden>
+    <input id="telefone" type="tel" maxlength="20" placeholder="seu telefone com DDD" autocomplete="tel" hidden>
+    <fieldset id="canal-verificacao" class="canal" hidden>
+      <legend>Verificar por:</legend>
+      <label><input type="radio" name="canal" value="email" checked> 📬 E-mail</label>
+      <label><input type="radio" name="canal" value="telefone"> 📱 Telefone (SMS)</label>
+    </fieldset>
+    <label id="termos-label" class="termos" hidden>
+      <input type="checkbox" id="aceitou-termos">
+      <span>Li e concordo com os <button type="button" id="ver-termos" class="botao-link">termos de uso</button> e afirmo que sou maior de 18 anos.</span>
+    </label>
     <input id="senha" type="password" maxlength="128" placeholder="sua senha (mín. 8 caracteres)" autocomplete="current-password">
     <button type="submit" id="entrada-botao">Sentar no balcão</button>
     <p class="erro" id="entrada-erro"></p>
+  </form>
+  <form id="form-atualizar" hidden>
+    <h2>Atualização cadastral 📋</h2>
+    <p class="entrada-sub">Tua conta é antiga e falta e-mail e telefone. Confirma aqui pra continuar entrando — o e-mail recebe um código de verificação.</p>
+    <input id="atualizar-email" type="email" maxlength="120" placeholder="seu e-mail" autocomplete="email">
+    <input id="atualizar-telefone" type="tel" maxlength="20" placeholder="seu telefone com DDD" autocomplete="tel">
+    <fieldset class="canal">
+      <legend>Verificar por:</legend>
+      <label><input type="radio" name="canal-atualizar" value="email" checked> 📬 E-mail</label>
+      <label><input type="radio" name="canal-atualizar" value="telefone"> 📱 Telefone (SMS)</label>
+    </fieldset>
+    <label class="termos">
+      <input type="checkbox" id="atualizar-aceitou-termos">
+      <span>Li e concordo com os termos de uso e afirmo que sou maior de 18 anos.</span>
+    </label>
+    <button type="submit">Salvar e verificar</button>
+    <button type="button" id="atualizar-voltar" class="botao-link">Voltar</button>
+    <p class="erro" id="atualizar-erro"></p>
+  </form>
+  <form id="form-codigo" hidden>
+    <h2>Confere teu e-mail 📬</h2>
+    <p class="entrada-sub" id="codigo-sub">Te mandamos um código de 6 números. Digita ele aqui pra ativar a conta.</p>
+    <input id="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
+    <button type="submit">Verificar e entrar</button>
+    <button type="button" id="reenviar-codigo" class="botao-link">Não chegou? Reenviar código</button>
+    <button type="button" id="voltar-entrada" class="botao-link">Voltar</button>
+    <p class="erro" id="codigo-erro"></p>
   </form>
 </div>
 
 <main id="app" hidden>
   <aside>
-    <p class="minha-conta">👤 <strong id="minha-conta-nick"></strong>
+    <p class="minha-conta">
+      <button id="minha-foto" type="button" title="Trocar foto de perfil"></button>
+      <strong id="minha-conta-nick"></strong>
       <button id="sair" type="button">Sair</button></p>
+    <input id="arquivo-foto" type="file" accept="image/*" hidden>
+    <h3>Conversas</h3>
+    <ul id="conversas"></ul>
     <h3>Salas <button id="nova-sala" title="Criar sala">+</button></h3>
     <ul id="salas"></ul>
-    <h3>Quem tá por aqui</h3>
+    <h3>Quem tá por aqui <small class="dica">(toca numa pessoa pra abrir PV)</small></h3>
     <ul id="presenca"></ul>
   </aside>
   <section class="conversa">
@@ -54,7 +107,19 @@
     </form>
   </section>
 </main>
-<footer>Node + TypeScript + WebSocket (ws) · conta com senha (scrypt no servidor) · histórico em memória da instância · sala direta: <code>?room=dev</code></footer>
-<script src="/app.js?v=3"></script>
+<dialog id="dialogo-termos">
+  <h2>Termos de uso — Recado da Lanchonete</h2>
+  <div class="termos-texto">
+    <p>1. <b>Maioridade:</b> o serviço é só para maiores de 18 anos. Ao criar a conta, tu afirma que tem 18 anos ou mais.</p>
+    <p>2. <b>Tua conta:</b> apelido, e-mail e telefone são teus e intransferíveis. Tu é responsável pelo que mandar com a tua conta e por guardar tua senha.</p>
+    <p>3. <b>Respeito:</b> nada de assédio, ameaça, discurso de ódio, spam ou conteúdo ilegal nas salas e no privado. Quem abusar pode ter a conta removida.</p>
+    <p>4. <b>Privado é privado:</b> conversa de PV é entre as duas pessoas; não compartilha print nem dado de ninguém sem permissão.</p>
+    <p>5. <b>Teus dados:</b> e-mail e telefone servem pra verificar a conta e recuperar acesso; foto de perfil é pública pra quem usa o chat. Não vendemos teus dados.</p>
+    <p>6. <b>Serviço de portfólio:</b> é um projeto demonstrativo, sem garantia de disponibilidade; mensagens podem ser apagadas em limpezas de manutenção.</p>
+  </div>
+  <button type="button" id="fechar-termos">Entendi</button>
+</dialog>
+<footer>Node + TypeScript + WebSocket (ws) · conta com e-mail verificado e senha (scrypt) · salas + PV · instalável como app (PWA)</footer>
+<script src="/app.js?v=4"></script>
 </body>
 </html>

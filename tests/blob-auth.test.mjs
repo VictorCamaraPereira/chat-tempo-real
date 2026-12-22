@@ -32,10 +32,16 @@ test("conta criada numa instância loga e autentica na outra (Blob)", async () =
   try {
     const reg = await fetch(a.base + "/api/auth/register", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nick: "Marina", senha: "senha-forte-1" }),
+      body: JSON.stringify({ nick: "Marina", senha: "senha-forte-1", email: "marina@teste.local", telefone: "(11) 99999-0001", aceitouTermos: true }),
     });
     assert.equal(reg.status, 201);
-    const { token } = await reg.json();
+    const regDados = await reg.json();
+    const ver = await fetch(a.base + "/api/auth/verify-email", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nick: "Marina", codigo: regDados.codigoDev }),
+    });
+    assert.equal(ver.status, 200);
+    const { token } = await ver.json();
 
     // token emitido na instância A vale na B
     const me = await fetch(b.base + "/api/auth/me", { headers: { Authorization: `Bearer ${token}` } });
@@ -45,7 +51,7 @@ test("conta criada numa instância loga e autentica na outra (Blob)", async () =
     // login na B com a senha certa; errada continua recusada
     const login = await fetch(b.base + "/api/auth/login", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nick: "Marina", senha: "senha-forte-1" }),
+      body: JSON.stringify({ nick: "Marina", senha: "senha-forte-1", email: "marina@teste.local" }),
     });
     assert.equal(login.status, 200);
     const errado = await fetch(b.base + "/api/auth/login", {
@@ -57,7 +63,7 @@ test("conta criada numa instância loga e autentica na outra (Blob)", async () =
     // nick duplicado na outra instância é recusado
     const dup = await fetch(b.base + "/api/auth/register", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nick: "marina", senha: "outra-senha-12" }),
+      body: JSON.stringify({ nick: "marina", senha: "outra-senha-12", email: "outra@teste.local", telefone: "(11) 99999-0002", aceitouTermos: true }),
     });
     assert.equal(dup.status, 400);
 
@@ -84,9 +90,14 @@ test("histórico e sala criada sobrevivem à troca de instância (Blob)", async 
   try {
     const reg = await fetch(a.base + "/api/auth/register", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nick: "Rafa", senha: "senha-forte-2" }),
+      body: JSON.stringify({ nick: "Rafa", senha: "senha-forte-2", email: "rafa@teste.local", telefone: "(11) 99999-0003", aceitouTermos: true }),
     });
-    const { token } = await reg.json();
+    const regDados = await reg.json();
+    const ver = await fetch(a.base + "/api/auth/verify-email", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nick: "Rafa", codigo: regDados.codigoDev }),
+    });
+    const { token } = await ver.json();
     const { default: WebSocket } = await import("ws");
     const ws = new WebSocket(a.base.replace("http", "ws") + "/ws");
     const fila = [];

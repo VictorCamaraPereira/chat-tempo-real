@@ -6,12 +6,15 @@ import { WebSocketServer, WebSocket } from "ws";
 import { ChatManager, ChatError } from "./chat";
 import { AuthManager, AuthError } from "./auth";
 import type { AuthPersistence } from "./blob-auth";
+import { enviarCodigo, canalConfigurado, emailDevLocal } from "./email";
 
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".png": "image/png",
 };
 
 interface Client {
@@ -45,6 +48,10 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
     "auth-login": "/api/auth/login",
     "auth-me": "/api/auth/me",
     "auth-logout": "/api/auth/logout",
+    "auth-verify": "/api/auth/verify-email",
+    "auth-resend": "/api/auth/resend-code",
+    "auth-avatar": "/api/auth/avatar",
+    "auth-atualizar": "/api/auth/atualizar-cadastro",
     health: "/api/health",
   };
 
@@ -54,6 +61,12 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
     const staticMap: Record<string, string> = {
       "/": "index.html", "/index.html": "index.html",
       "/style.css": "style.css", "/app.js": "app.js",
+      "/manifest.webmanifest": "manifest.webmanifest",
+      "/sw.js": "sw.js",
+      "/icon-192.png": "icon-192.png",
+      "/icon-512.png": "icon-512.png",
+      "/icon-maskable-512.png": "icon-maskable-512.png",
+      "/apple-touch-icon.png": "apple-touch-icon.png",
     };
     if (pathname.startsWith("/api/auth/")) {
       garantirLimpeza()
@@ -103,7 +116,7 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
       let tamanho = 0;
       req.on("data", (chunk: Buffer) => {
         tamanho += chunk.length;
-        if (tamanho > 16 * 1024) reject(new AuthError("Corpo grande demais."));
+        if (tamanho > 256 * 1024) reject(new AuthError("Corpo grande demais."));
         else partes.push(chunk);
       });
       req.on("end", () => {
@@ -127,14 +140,72 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
   async function handleAuth(req: http.IncomingMessage, res: http.ServerResponse, rota: string): Promise<void> {
     try {
       if (persistence) await persistence.carregar(auth);
-      if (req.method === "POST" && (rota === "/api/auth/register" || rota === "/api/auth/login")) {
+      if (req.method === "POST" && rota === "/api/auth/register") {
         const corpo = await lerCorpo(req);
-        const resultado = rota.endsWith("register")
-          ? auth.registrar(corpo.nick, corpo.senha)
-          : auth.login(corpo.nick, corpo.senha);
+        if (!corpo.email) throw new AuthError("Informe teu e-mail pra verificar a conta.");
+        if (!corpo.telefone) throw new AuthError("Informe teu telefone com DDD.");
+        const resultado = auth.registrar(corpo.nick, corpo.senha, corpo.email, corpo.telefone, corpo.canal, corpo.aceitouTermos);
         if (persistence) await persistence.salvar(auth);
-        json(res, rota.endsWith("register") ? 201 : 200, resultado);
-        return;
+        if (!resultado.pendenteVerificacao)
+          return json(res, 201, { user: resultado.user, token: resultado.token });
+        const canal = resultado.canal ?? "email";
+        const envio = await enviarCodigo(canal, { email: resultado.user.email!, telefone: resultado.user.telefone }, resultado.user.nick, resultado.codigo!);
+        return json(res, 201, {
+          user: resultado.user,
+          pendenteVerificacao: true,
+          canal,
+          codigoEnviado: envio === "enviado",
+          canalConfigurado: canalConfigurado(canal),
+          ...(emailDevLocal() ? { codigoDev: resultado.codigo } : {}),
+        });
+      }
+      if (req.method === "POST" && rota === "/api/auth/verify-email") {
+        const corpo = await lerCorpo(req);
+        const resultado = auth.verificarEmail(corpo.nick, corpo.codigo);
+        if (persistence) await persistence.salvar(auth);
+        return json(res, 200, resultado);
+      }
+      if (req.method === "POST" && rota === "/api/auth/resend-code") {
+        const corpo = await lerCorpo(req);
+        const { email, telefone, nick, codigo, canal } = auth.reenviarCodigo(corpo.nick);
+        if (persistence) await persistence.salvar(auth);
+        const envio = await enviarCodigo(canal, { email, telefone }, nick, codigo);
+        return json(res, 200, {
+          ok: true, canal, codigoEnviado: envio === "enviado", canalConfigurado: canalConfigurado(canal),
+          ...(emailDevLocal() ? { codigoDev: codigo } : {}),
+        });
+      }
+      if (req.method === "POST" && rota === "/api/auth/atualizar-cadastro") {
+        const corpo = await lerCorpo(req);
+        const resultado = auth.atualizarCadastro(corpo.nick, corpo.senha, corpo.email, corpo.telefone, corpo.canal, corpo.aceitouTermos);
+        if (persistence) await persistence.salvar(auth);
+        if (!resultado.pendenteVerificacao)
+          return json(res, 200, { user: resultado.user, token: resultado.token });
+        const canal = resultado.canal ?? "email";
+        const envio = await enviarCodigo(canal, { email: resultado.user.email!, telefone: resultado.user.telefone }, resultado.user.nick, resultado.codigo!);
+        return json(res, 200, {
+          user: resultado.user, pendenteVerificacao: true, canal,
+          codigoEnviado: envio === "enviado", canalConfigurado: canalConfigurado(canal),
+          ...(emailDevLocal() ? { codigoDev: resultado.codigo } : {}),
+        });
+      }
+      if (req.method === "POST" && rota === "/api/auth/login") {
+        const corpo = await lerCorpo(req);
+        const resultado = auth.login(corpo.nick, corpo.senha);
+        if (persistence) await persistence.salvar(auth);
+        return json(res, 200, resultado);
+      }
+      if (req.method === "POST" && rota === "/api/auth/avatar") {
+        const corpo = await lerCorpo(req);
+        const user = auth.atualizarAvatar(tokenDoHeader(req), corpo.avatar ?? null);
+        if (persistence) await persistence.salvar(auth);
+        // presença/mensagens novas já saem com a foto nova
+        for (const client of clients.values()) {
+          const u = manager.getUser(client.id);
+          if (u?.accountId === user.id) u.avatar = user.avatar;
+        }
+        broadcastAll(presencePayload());
+        return json(res, 200, { user });
       }
       if (req.method === "GET" && rota === "/api/auth/me") {
         const user = auth.autenticar(tokenDoHeader(req));
@@ -148,7 +219,8 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
       }
       json(res, 404, { erro: "Rota não encontrada." });
     } catch (err) {
-      if (err instanceof AuthError || err instanceof ChatError) json(res, 400, { erro: err.message });
+      if (err instanceof AuthError || err instanceof ChatError)
+        json(res, 400, { erro: err.message, ...("codigo" in err && err.codigo ? { codigo: err.codigo } : {}) });
       else throw err;
     }
   }
@@ -225,12 +297,13 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
               reconectando = true;
             }
             // identidade vem da conta autenticada — nick mandado pelo cliente é ignorado
-            const user = manager.join(client.id, conta.nick, msg.room ?? "geral", conta.id,
-              typeof msg.instancia === "string" ? msg.instancia : undefined);
+            const user = manager.join(client.id, conta.nick, typeof msg.room === "string" && msg.room.startsWith("dm:") ? "geral" : (msg.room ?? "geral"), conta.id,
+              typeof msg.instancia === "string" ? msg.instancia : undefined, conta.avatar);
             send(client, {
               type: "welcome", you: user, reconectando,
               history: manager.history(user.room),
               users: manager.presence(), rooms: manager.roomsInfo(),
+              dms: manager.dmList(conta.id),
             });
             if (!reconectando) {
               const sys = manager.systemMessage(user.room, `${user.nick} entrou na sala`);
@@ -242,6 +315,15 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
           case "message": {
             const message = manager.sendMessage(client.id, msg.text, Date.now(), msg.replyTo);
             broadcastRoom(message.room, { type: "message", message });
+            if (message.room.startsWith("dm:")) {
+              const info = manager.dmInfo(message.room);
+              for (const client2 of clients.values()) {
+                const u2 = manager.getUser(client2.id);
+                if (u2?.online && u2.room !== message.room
+                    && info?.participantes.some((p) => p.id === u2.accountId))
+                  send(client2, { type: "dm-message", room: message.room, message, dms: manager.dmList(u2.accountId) });
+              }
+            }
             // Persiste o histórico no Blob (falha aqui não desfaz a
             // mensagem já entregue; só registra).
             if (persistence)
@@ -277,6 +359,27 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
               type: "switched", room: user.room,
               history: manager.history(user.room),
               users: manager.presence(), rooms: manager.roomsInfo(),
+              dms: manager.dmList(user.accountId),
+              dm: manager.dmInfo(user.room) ?? null,
+            });
+            broadcastAll(presencePayload());
+            break;
+          }
+          case "open-dm": {
+            const eu = manager.getUser(client.id);
+            if (!eu?.online) throw new ChatError("Você ainda não entrou no chat.");
+            if (persistence) await persistence.carregar(auth);
+            const outro = auth.perfilPublico(msg.accountId);
+            if (!outro) throw new ChatError("Essa pessoa não tem conta aqui.");
+            const { user, room } = manager.openDm(client.id, outro);
+            if (persistence)
+              await persistence.salvarHistorico(manager).catch((e) => console.error("salvarHistorico:", e));
+            send(client, {
+              type: "switched", room,
+              history: manager.history(room),
+              users: manager.presence(), rooms: manager.roomsInfo(),
+              dms: manager.dmList(user.accountId),
+              dm: manager.dmInfo(room) ?? null,
             });
             broadcastAll(presencePayload());
             break;

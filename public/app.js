@@ -2,7 +2,10 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const params = new URLSearchParams(location.search);
 
-let ws = null, meuNick = "";
+let ws = null, meuNick = "", minhaContaId = "", meuAvatar = null;
+let conversas = []; // PVs [{room, outro, ultimaMensagem}]
+const naoLidas = new Map(); // room -> quantidade
+let nickPendenteCodigo = "";
 let token = localStorage.getItem("chat-token") || "";
 let modoAuth = "login";
 let salaAtual = params.get("room") || "geral";
@@ -54,7 +57,111 @@ for (const evento of ["online", "visibilitychange"]) {
     if (document.visibilityState === "hidden") return;
     if (!ws || ws.readyState === WebSocket.CLOSED) {
       clearTimeout(reconectarTimer);
-      conectar();
+      $("#form-codigo").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#codigo-erro").textContent = "";
+  try { await verificarCodigo(); }
+  catch (err) { $("#codigo-erro").textContent = err.message; }
+});
+$("#reenviar-codigo").addEventListener("click", async () => {
+  $("#codigo-erro").textContent = "";
+  try {
+    const r = await fetch("/api/auth/resend-code", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nick: nickPendenteCodigo }),
+    });
+    const dados = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(dados.erro || "Deu ruim, tenta de novo.");
+    if (dados.codigoDev) $("#codigo").value = dados.codigoDev;
+    $("#codigo-sub").textContent = dados.canalConfigurado === false
+      ? `O envio por ${dados.canal === "telefone" ? "SMS" : "e-mail"} ainda não foi configurado neste servidor — avisa o dono pra configurar e pede pra reenviar.`
+      : `Código novo enviado pro teu ${dados.canal === "telefone" ? "telefone por SMS" : "e-mail"}. Vale 15 minutos.`;
+  } catch (err) { $("#codigo-erro").textContent = err.message; }
+});
+$("#voltar-entrada").addEventListener("click", () => mostrarEntrada());
+$("#ver-termos").addEventListener("click", () => $("#dialogo-termos").showModal());
+$("#fechar-termos").addEventListener("click", () => $("#dialogo-termos").close());
+$("#atualizar-voltar").addEventListener("click", () => mostrarEntrada());
+$("#form-atualizar").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#atualizar-erro").textContent = "";
+  try {
+    const r = await fetch("/api/auth/atualizar-cadastro", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        nick: nickPendenteCodigo, senha: senhaPendenteAtualizar,
+        email: $("#atualizar-email").value.trim(),
+        telefone: $("#atualizar-telefone").value.trim(),
+        canal: document.querySelector('input[name="canal-atualizar"]:checked')?.value ?? "email",
+        aceitouTermos: $("#atualizar-aceitou-termos").checked,
+      }),
+    });
+    const dados = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(dados.erro || "Deu ruim, tenta de novo.");
+    senhaPendenteAtualizar = "";
+    if (dados.pendenteVerificacao) { mostrarCodigo(nickPendenteCodigo, dados); return; }
+    token = dados.token;
+    localStorage.setItem("chat-token", token);
+    entrar();
+  } catch (err) { $("#atualizar-erro").textContent = err.message; }
+});
+
+// foto de perfil: escolhe, reduz pra 256px no navegador e sobe
+$("#minha-foto").addEventListener("click", () => $("#arquivo-foto").click());
+$("#arquivo-foto").addEventListener("change", async (e) => {
+  const arquivo = e.target.files?.[0];
+  e.target.value = "";
+  if (!arquivo) return;
+  try {
+    const bitmap = await createImageBitmap(arquivo);
+    const lado = Math.min(bitmap.width, bitmap.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 256;
+    canvas.getContext("2d").drawImage(bitmap,
+      (bitmap.width - lado) / 2, (bitmap.height - lado) / 2, lado, lado, 0, 0, 256, 256);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+    const r = await fetch("/api/auth/avatar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ avatar: dataUrl }),
+    });
+    const dados = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(dados.erro || "Não consegui salvar a foto.");
+    meuAvatar = dados.user.avatar ?? null;
+    renderMinhaFoto();
+  } catch (err) {
+    $("#digitando").textContent = "⚠ " + err.message;
+  }
+});
+
+// clicar na foto/nome de alguém abre o PV; clicar numa conversa também
+document.addEventListener("click", (e) => {
+  const alvo = e.target.closest("[data-abrir-pv]");
+  if (alvo) { abrirPv(alvo.dataset.abrirPv); return; }
+  const conversa = e.target.closest("#conversas li[data-pv]");
+  if (conversa && conversa.dataset.pv !== salaAtual)
+    enviar({ type: "switch-room", room: conversa.dataset.pv });
+});
+
+// PWA: service worker + botão instalar
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+let promptInstalar = null;
+addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  promptInstalar = e;
+  $("#instalar").hidden = false;
+});
+$("#instalar").addEventListener("click", async () => {
+  if (!promptInstalar) return;
+  promptInstalar.prompt();
+  await promptInstalar.userChoice.catch(() => {});
+  promptInstalar = null;
+  $("#instalar").hidden = true;
+});
+addEventListener("appinstalled", () => { $("#instalar").hidden = true; });
+
+conectar();
     }
   });
 }
@@ -71,6 +178,9 @@ function entrar() {
 function mostrarEntrada(erro = "") {
   $("#app").hidden = true;
   $("#entrada").hidden = false;
+  $("#form-entrada").hidden = false;
+  $("#form-codigo").hidden = true;
+  $("#form-atualizar").hidden = true;
   $("#entrada-erro").textContent = erro;
   $("#nick").focus();
 }
@@ -79,15 +189,66 @@ async function autenticar() {
   const nick = $("#nick").value.trim();
   const senha = $("#senha").value;
   const rota = modoAuth === "criar" ? "/api/auth/register" : "/api/auth/login";
+  const corpo = modoAuth === "criar"
+    ? { nick, senha, email: $("#email").value.trim(), telefone: $("#telefone").value.trim(),
+        canal: document.querySelector('input[name="canal"]:checked')?.value ?? "email",
+        aceitouTermos: $("#aceitou-termos").checked }
+    : { nick, senha };
   const r = await fetch(rota, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ nick, senha }),
+    body: JSON.stringify(corpo),
   });
-  const corpo = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(corpo.erro || "Deu ruim, tenta de novo.");
-  token = corpo.token;
-  localStorage.setItem("chat-token", token);
+  const dados = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (dados.codigo === "email-nao-verificado") { mostrarCodigo(nick); return; }
+    if (dados.codigo === "atualizacao-cadastral") { mostrarAtualizar(nick, senha); return; }
+    throw new Error(dados.erro || "Deu ruim, tenta de novo.");
+  }
   $("#senha").value = "";
+  if (dados.pendenteVerificacao) {
+    mostrarCodigo(nick, dados);
+    return;
+  }
+  token = dados.token;
+  localStorage.setItem("chat-token", token);
+  entrar();
+}
+
+let senhaPendenteAtualizar = "";
+function mostrarAtualizar(nick, senha) {
+  nickPendenteCodigo = nick;
+  senhaPendenteAtualizar = senha;
+  $("#form-entrada").hidden = true;
+  $("#form-codigo").hidden = true;
+  $("#form-atualizar").hidden = false;
+  $("#atualizar-erro").textContent = "";
+  $("#atualizar-email").focus();
+}
+function mostrarCodigo(nick, dados = {}) {
+  nickPendenteCodigo = nick;
+  $("#form-entrada").hidden = true;
+  $("#form-atualizar").hidden = true;
+  $("#form-codigo").hidden = false;
+  $("#codigo-erro").textContent = "";
+  const canal = dados.canal ?? "email";
+  $("#codigo-sub").textContent = dados.canalConfigurado === false
+    ? `Conta criada! Mas o envio por ${canal === "telefone" ? "SMS" : "e-mail"} ainda não foi configurado neste servidor — avisa o dono pra ligar ${canal === "telefone" ? "o Twilio (TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN + TWILIO_FROM)" : "o Resend (RESEND_API_KEY + EMAIL_FROM)"} e pede pra reenviar o código.`
+    : `Te mandamos um código de 6 números pro teu ${canal === "telefone" ? "telefone por SMS" : "e-mail"}. Digita ele aqui pra ativar a conta (vale 15 minutos).`;
+  $("#codigo").value = dados.codigoDev ?? "";
+  $("#codigo").focus();
+}
+
+async function verificarCodigo() {
+  const r = await fetch("/api/auth/verify-email", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ nick: nickPendenteCodigo, codigo: $("#codigo").value.trim() }),
+  });
+  const dados = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(dados.erro || "Deu ruim, tenta de novo.");
+  token = dados.token;
+  localStorage.setItem("chat-token", token);
+  $("#form-codigo").hidden = true;
+  $("#form-entrada").hidden = false;
   entrar();
 }
 
@@ -95,17 +256,27 @@ function tratar(m) {
   switch (m.type) {
     case "welcome":
       tentativa = 0; jaEntrou = true; // só zera o backoff depois de entrar de verdade
-      meuNick = m.you.nick; salaAtual = m.you.room;
+      meuNick = m.you.nick; minhaContaId = m.you.accountId; meuAvatar = m.you.avatar ?? null;
+      salaAtual = m.you.room;
       $("#minha-conta-nick").textContent = meuNick;
+      renderMinhaFoto();
       $("#entrada").hidden = true; $("#app").hidden = false;
-      $("#titulo-sala").textContent = "#" + salaAtual;
-      renderSalas(m.rooms); renderPresenca(m.users); renderHistorico(m.history);
+      $("#titulo-sala").textContent = tituloDaSala();
+      conversas = m.dms ?? [];
+      renderSalas(m.rooms); renderPresenca(m.users); renderConversas(); renderHistorico(m.history);
       $("#texto").focus();
       break;
     case "switched":
       salaAtual = m.room;
-      $("#titulo-sala").textContent = "#" + salaAtual;
-      renderSalas(m.rooms); renderPresenca(m.users); renderHistorico(m.history);
+      naoLidas.delete(m.room);
+      if (m.dms) conversas = m.dms;
+      $("#titulo-sala").textContent = tituloDaSala(m.dm);
+      renderSalas(m.rooms); renderPresenca(m.users); renderConversas(); renderHistorico(m.history);
+      break;
+    case "dm-message":
+      if (m.dms) conversas = m.dms;
+      if (m.room !== salaAtual) naoLidas.set(m.room, (naoLidas.get(m.room) ?? 0) + 1);
+      renderConversas();
       break;
     case "message":
       if (m.message.room === salaAtual) {
@@ -147,6 +318,42 @@ function tratar(m) {
   }
 }
 
+function avatarHtml(nick, avatar, accountId) {
+  const dentro = avatar
+    ? `<img src="${esc(avatar)}" alt="">`
+    : esc((nick ?? "?").trim().charAt(0).toUpperCase());
+  const clicavel = accountId && accountId !== minhaContaId;
+  return clicavel
+    ? `<button type="button" class="avatar" data-abrir-pv="${esc(accountId)}" title="Conversar no privado com ${esc(nick)}">${dentro}</button>`
+    : `<span class="avatar">${dentro}</span>`;
+}
+function renderMinhaFoto() {
+  $("#minha-foto").innerHTML = meuAvatar
+    ? `<img src="${esc(meuAvatar)}" alt="">`
+    : esc((meuNick ?? "?").trim().charAt(0).toUpperCase());
+  $("#minha-foto").className = "avatar";
+}
+function tituloDaSala(dm) {
+  if (!salaAtual.startsWith("dm:")) return "#" + salaAtual;
+  const conversa = conversas.find((c) => c.room === salaAtual);
+  const outro = conversa?.outro
+    ?? dm?.participantes?.find((p) => p.id !== minhaContaId);
+  return outro ? "💬 " + outro.nick : "💬 conversa privada";
+}
+function renderConversas() {
+  $("#conversas").innerHTML = conversas.length
+    ? conversas.map((c) => `<li data-pv="${esc(c.room)}" class="${c.room === salaAtual ? "ativa" : ""}">
+        ${avatarHtml(c.outro.nick, c.outro.avatar, null)}
+        <span class="info"><span class="nome">${esc(c.outro.nick)}</span>
+        <span class="ultima">${c.ultimaMensagem ? esc(c.ultimaMensagem.text) : "começa a conversa…"}</span></span>
+        ${naoLidas.get(c.room) ? `<span class="nao-lida">${naoLidas.get(c.room)}</span>` : ""}
+      </li>`).join("")
+    : `<li class="vazio">Nenhum PV ainda — toca numa pessoa em "Quem tá por aqui".</li>`;
+}
+function abrirPv(accountId) {
+  if (!accountId || accountId === minhaContaId) return;
+  enviar({ type: "open-dm", accountId });
+}
 function renderSalas(rooms) {
   $("#salas").innerHTML = rooms.map((r) =>
     `<li data-sala="${esc(r.name)}" class="${r.name === salaAtual ? "ativa" : ""}">#${esc(r.name)}<span class="qtd">${r.online} online</span></li>`).join("");
@@ -163,9 +370,10 @@ function renderPresenca(users) {
       porConta.set(chave, u);
   }
   users = [...porConta.values()];
-  $("#presenca").innerHTML = users.map((u) => `<li class="${u.online ? "" : "offline"}">
-    <span class="ponto ${u.online ? "on" : "off"}"></span>${esc(u.nick)}${u.nick === meuNick ? " (você)" : ""}
-    <small>${u.online ? "online em #" + esc(u.room) : "offline · visto às " + new Date(u.lastSeenAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</small></li>`).join("")
+  $("#presenca").innerHTML = users.map((u) => `<li class="${u.online ? "" : "offline"}" ${u.accountId && u.accountId !== minhaContaId ? `data-abrir-pv="${esc(u.accountId)}" title="Conversar no privado com ${esc(u.nick)}"` : ""}>
+    ${avatarHtml(u.nick, u.avatar, null)}
+    <span class="info"><span class="ponto ${u.online ? "on" : "off"}"></span>${esc(u.nick)}${u.nick === meuNick ? " (você)" : ""}
+    <small>${u.online ? "online" + (u.room.startsWith("dm:") ? " · no privado" : " em #" + esc(u.room)) : "offline · visto às " + new Date(u.lastSeenAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</small></span></li>`).join("")
     || "<li>Ninguém por aqui ainda.</li>";
 }
 
@@ -185,7 +393,8 @@ function bolha(m) {
       <button type="button" data-acao="apagar" data-id="${m.id}">🗑 apagar</button>` : ""}
     </div>`;
   return `<div class="msg ${minha ? "minha" : ""}" data-id="${m.id}">
-    <span class="quem">${esc(m.nick)}</span><span class="hora">${hora}</span>${m.editedAt ? `<span class="editada">(editada)</span>` : ""}
+    <div class="cabeca">${avatarHtml(m.nick, m.avatar, m.accountId)}
+    <span class="quem" ${m.accountId && m.accountId !== minhaContaId ? `data-abrir-pv="${esc(m.accountId)}" title="Conversar no privado com ${esc(m.nick)}"` : ""}>${esc(m.nick)}</span><span class="hora">${hora}</span>${m.editedAt ? `<span class="editada">(editada)</span>` : ""}</div>
     ${citacao}<p>${esc(m.text)}</p>${acoes}</div>`;
 }
 
@@ -345,6 +554,10 @@ function trocarAba(modo) {
   $("#entrada-titulo").textContent = modo === "criar" ? "Primeira vez no balcão?" : "Quem senta no balcão?";
   $("#entrada-botao").textContent = modo === "criar" ? "Criar conta e sentar" : "Sentar no balcão";
   $("#senha").autocomplete = modo === "criar" ? "new-password" : "current-password";
+  $("#email").hidden = modo !== "criar";
+  $("#telefone").hidden = modo !== "criar";
+  $("#canal-verificacao").hidden = modo !== "criar";
+  $("#termos-label").hidden = modo !== "criar";
   $("#entrada-erro").textContent = "";
 }
 $("#aba-login").addEventListener("click", () => trocarAba("login"));
@@ -394,5 +607,109 @@ $("#nova-sala").addEventListener("click", () => {
   const nome = prompt("Nome da sala nova (minúsculas, números e hífen):");
   if (nome) enviar({ type: "create-room", room: nome });
 });
+
+$("#form-codigo").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#codigo-erro").textContent = "";
+  try { await verificarCodigo(); }
+  catch (err) { $("#codigo-erro").textContent = err.message; }
+});
+$("#reenviar-codigo").addEventListener("click", async () => {
+  $("#codigo-erro").textContent = "";
+  try {
+    const r = await fetch("/api/auth/resend-code", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nick: nickPendenteCodigo }),
+    });
+    const dados = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(dados.erro || "Deu ruim, tenta de novo.");
+    if (dados.codigoDev) $("#codigo").value = dados.codigoDev;
+    $("#codigo-sub").textContent = dados.canalConfigurado === false
+      ? `O envio por ${dados.canal === "telefone" ? "SMS" : "e-mail"} ainda não foi configurado neste servidor — avisa o dono pra configurar e pede pra reenviar.`
+      : `Código novo enviado pro teu ${dados.canal === "telefone" ? "telefone por SMS" : "e-mail"}. Vale 15 minutos.`;
+  } catch (err) { $("#codigo-erro").textContent = err.message; }
+});
+$("#voltar-entrada").addEventListener("click", () => mostrarEntrada());
+$("#ver-termos").addEventListener("click", () => $("#dialogo-termos").showModal());
+$("#fechar-termos").addEventListener("click", () => $("#dialogo-termos").close());
+$("#atualizar-voltar").addEventListener("click", () => mostrarEntrada());
+$("#form-atualizar").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#atualizar-erro").textContent = "";
+  try {
+    const r = await fetch("/api/auth/atualizar-cadastro", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        nick: nickPendenteCodigo, senha: senhaPendenteAtualizar,
+        email: $("#atualizar-email").value.trim(),
+        telefone: $("#atualizar-telefone").value.trim(),
+        canal: document.querySelector('input[name="canal-atualizar"]:checked')?.value ?? "email",
+        aceitouTermos: $("#atualizar-aceitou-termos").checked,
+      }),
+    });
+    const dados = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(dados.erro || "Deu ruim, tenta de novo.");
+    senhaPendenteAtualizar = "";
+    if (dados.pendenteVerificacao) { mostrarCodigo(nickPendenteCodigo, dados); return; }
+    token = dados.token;
+    localStorage.setItem("chat-token", token);
+    entrar();
+  } catch (err) { $("#atualizar-erro").textContent = err.message; }
+});
+
+// foto de perfil: escolhe, reduz pra 256px no navegador e sobe
+$("#minha-foto").addEventListener("click", () => $("#arquivo-foto").click());
+$("#arquivo-foto").addEventListener("change", async (e) => {
+  const arquivo = e.target.files?.[0];
+  e.target.value = "";
+  if (!arquivo) return;
+  try {
+    const bitmap = await createImageBitmap(arquivo);
+    const lado = Math.min(bitmap.width, bitmap.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 256;
+    canvas.getContext("2d").drawImage(bitmap,
+      (bitmap.width - lado) / 2, (bitmap.height - lado) / 2, lado, lado, 0, 0, 256, 256);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+    const r = await fetch("/api/auth/avatar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ avatar: dataUrl }),
+    });
+    const dados = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(dados.erro || "Não consegui salvar a foto.");
+    meuAvatar = dados.user.avatar ?? null;
+    renderMinhaFoto();
+  } catch (err) {
+    $("#digitando").textContent = "⚠ " + err.message;
+  }
+});
+
+// clicar na foto/nome de alguém abre o PV; clicar numa conversa também
+document.addEventListener("click", (e) => {
+  const alvo = e.target.closest("[data-abrir-pv]");
+  if (alvo) { abrirPv(alvo.dataset.abrirPv); return; }
+  const conversa = e.target.closest("#conversas li[data-pv]");
+  if (conversa && conversa.dataset.pv !== salaAtual)
+    enviar({ type: "switch-room", room: conversa.dataset.pv });
+});
+
+// PWA: service worker + botão instalar
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+let promptInstalar = null;
+addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  promptInstalar = e;
+  $("#instalar").hidden = false;
+});
+$("#instalar").addEventListener("click", async () => {
+  if (!promptInstalar) return;
+  promptInstalar.prompt();
+  await promptInstalar.userChoice.catch(() => {});
+  promptInstalar = null;
+  $("#instalar").hidden = true;
+});
+addEventListener("appinstalled", () => { $("#instalar").hidden = true; });
 
 conectar();

@@ -189,3 +189,29 @@ test("presença não repete a mesma conta com vários horários", () => {
   m.leave("outra");
   assert.equal(m.presence().length, 2);
 });
+
+test("PV: abre direto, só os dois entram, lista e histórico separados", () => {
+  const m = new ChatManager(false);
+  m.join("1", "Victor", "geral", "conta-v");
+  m.join("2", "Ana", "geral", "conta-a");
+  m.join("3", "Bia", "geral", "conta-b");
+  const { room } = m.openDm("1", { id: "conta-a", nick: "Ana" });
+  assert.ok(room.startsWith("dm:"));
+  const msg = m.sendMessage("1", "oi no privado");
+  assert.equal(msg.room, room);
+  // Bia não entra no PV dos outros nem vê na lista dela
+  assert.throws(() => m.switchRoom("3", room), /não é tua/);
+  assert.equal(m.dmList("conta-b").length, 0);
+  assert.equal(m.dmList("conta-a")[0].outro.nick, "Victor");
+  assert.equal(m.dmList("conta-a")[0].ultimaMensagem.text, "oi no privado");
+  // Ana entra no PV e vê o histórico; sala pública não lista PV
+  m.switchRoom("2", room);
+  assert.equal(m.history(room).length, 1);
+  assert.ok(!m.roomNames().some((r) => r.startsWith("dm:")));
+  assert.throws(() => m.openDm("1", { id: "conta-v", nick: "Victor" }), /contigo mesmo/);
+  // snapshot/mescla preserva o PV (cold start)
+  const outra = new ChatManager(false);
+  outra.mesclarHistorico(JSON.parse(JSON.stringify(m.snapshotHistorico())));
+  assert.equal(outra.dmList("conta-a").length, 1);
+  assert.equal(outra.history(room)[0].text, "oi no privado");
+});

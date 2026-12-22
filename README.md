@@ -14,15 +14,20 @@ Abra `http://localhost:4103`, **crie sua conta** (apelido + senha) ou faça logi
 
 ## Conta e login
 
-- **Criar conta / entrar** com apelido + senha; o apelido vira identidade da conta — depois de registrado, ninguém entra com ele sem a senha, então não dá para se passar por outra pessoa usando o mesmo apelido
+- **Criar conta** com apelido + **e-mail + telefone** + senha, escolhendo verificar por **e-mail ou telefone (SMS)** com código de 6 números (vale 15 minutos, 5 tentativas); checkbox obrigatório de **termos de uso + maior de 18 anos**. Sem verificar, não entra
+- **Contas antigas** (sem e-mail/telefone) passam por **atualização cadastral obrigatória** no login: confirmam e-mail, telefone, termos/maioridade e verificam pelo canal escolhido
+- Envio do código: e-mail via **Resend** (`RESEND_API_KEY` + `EMAIL_FROM`) e SMS via **Twilio** (`TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` + `TWILIO_FROM`) nas variáveis do projeto. Sem configurar, a tela avisa que o envio não tá ligado — nada de fingir que enviou
+- **Foto de perfil**: toca na tua foto na barra lateral, escolhe a imagem (reduz pra 256px no navegador) e ela aparece na presença, nas mensagens e nas conversas
 - Auth **no servidor local**: senha com **scrypt + salt por conta**, sessão com token aleatório (no disco fica só o SHA-256 do token), validade de 7 dias
 - Contas/sessões persistem em `data/contas.json` (fora do Git; `CHAT_DATA_FILE` muda o caminho) — reiniciar o servidor não apaga conta nem derruba login
 - WebSocket só entra com token válido; nick mandado pelo cliente é ignorado, mensagem/presença carregam o `accountId` da conta; mesma conta não fica online em duas janelas
-- Rotas: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` (Bearer)
+- Rotas: `POST /api/auth/register`, `POST /api/auth/verify-email`, `POST /api/auth/resend-code`, `POST /api/auth/atualizar-cadastro`, `POST /api/auth/login`, `POST /api/auth/avatar` (Bearer), `GET /api/auth/me`, `POST /api/auth/logout` (Bearer)
 
 ## Funcionalidades
 
 - **Salas**: geral, dev, games, musica + criar sala nova pelo botão `+`; mensagens isoladas por sala
+- **Conversa privada (PV)**: toca na foto ou no nome da pessoa (na presença ou numa mensagem) e abre o PV direto, estilo Telegram/Discord; lista de **Conversas** com última mensagem e selo de não lidas; terceiro não entra nem ouve o PV dos outros
+- **Instalável (PWA)**: manifest + service worker + ícones; no celular aparece "Instalar app" e ele abre em tela cheia, como aplicativo
 - **Presença online/offline**: lista de quem está online (e em qual sala) e quem saiu, com horário da última vez visto; avisos de entrada/saída na conversa
 - **Histórico** das últimas 50 mensagens ao entrar/trocar de sala (produção sem mensagens demo: sala nasce vazia)
 - **Responder** mensagem específica: desliza a bolha pro ladinho (ou botão ↩ responder) e a resposta vai com a citação; tocar na citação volta pra mensagem original
@@ -36,9 +41,9 @@ Abra `http://localhost:4103`, **crie sua conta** (apelido + senha) ou faça logi
 
 ## Protocolo WebSocket (`/ws`, JSON)
 
-Cliente → servidor: `join {token, room}` (token da conta; nick vem do servidor), `message {text, replyTo?}`, `edit-message {id, text}`, `delete-message {id}`, `typing`, `switch-room {room}`, `create-room {room}`, `ping`.
+Cliente → servidor: `join {token, room}` (token da conta; nick vem do servidor), `message {text, replyTo?}`, `edit-message {id, text}`, `delete-message {id}`, `open-dm {accountId}`, `typing`, `switch-room {room}`, `create-room {room}`, `ping`.
 
-Servidor → cliente: `hello`, `welcome {you, history, users, rooms}`, `message {message}`, `message-edited {message}`, `message-deleted {message}`, `presence {users, rooms}`, `rooms`, `room-created`, `switched`, `typing {nick, room}`, `pong`, `error {message}`.
+Servidor → cliente: `hello`, `welcome {you, history, users, rooms}`, `message {message}`, `message-edited {message}`, `message-deleted {message}`, `dm-message {room, message, dms}`, `presence {users, rooms}`, `rooms`, `room-created`, `switched`, `typing {nick, room}`, `pong`, `error {message}`.
 
 `GET /api/health` mostra quantos estão online e as salas.
 

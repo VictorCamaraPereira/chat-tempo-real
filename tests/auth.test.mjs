@@ -40,6 +40,11 @@ test("apelido registrado não pode ser roubado: duplicado e senha errada barrado
   assert.throws(() => auth.registrar("victor", "outra-senha-22"), /já tem conta/);
   assert.throws(() => auth.login("Victor", "senha-errada-9"), /não conferem/);
   assert.throws(() => auth.login("Fantasma", "senha-forte-1"), /não conferem/);
+  // conta antiga sem e-mail/telefone: login barra pedindo atualização
+  assert.throws(() => auth.login("VICTOR", "senha-forte-1"), /Atualização cadastral/);
+  const atual = auth.atualizarCadastro("Victor", "senha-forte-1", "victor@teste.local", "(11) 99999-0001", "email", true);
+  assert.equal(atual.pendenteVerificacao, true);
+  auth.verificarEmail("Victor", atual.codigo);
   const { user } = auth.login("VICTOR", "senha-forte-1"); // nick sem caixa, identidade preservada
   assert.equal(user.nick, "Victor");
 });
@@ -56,7 +61,9 @@ test("logout mata a sessão e sessão expirada não autentica", () => {
   const { token } = auth.registrar("Victor", "senha-forte-1");
   const daqui8Dias = Date.now() + 8 * 24 * 60 * 60 * 1000;
   assert.equal(auth.autenticar(token, daqui8Dias), null);
-  const { token: token2 } = auth.login("Victor", "senha-forte-1");
+  const atual = auth.atualizarCadastro("Victor", "senha-forte-1", "victor@teste.local", "(11) 99999-0001", "telefone", true);
+  assert.equal(atual.canal, "telefone");
+  const { token: token2 } = auth.verificarEmail("Victor", atual.codigo);
   auth.logout(token2);
   assert.equal(auth.autenticar(token2), null);
 });
@@ -67,7 +74,7 @@ test("contas e sessões sobrevivem a reiniciar o servidor (arquivo local)", () =
   const { token } = new AuthManager(arquivo).registrar("Victor", "senha-forte-1");
   const depois = new AuthManager(arquivo); // "reiniciou"
   assert.equal(depois.autenticar(token)?.nick, "Victor");
-  assert.equal(depois.login("Victor", "senha-forte-1").user.nick, "Victor");
+  assert.throws(() => depois.login("Victor", "senha-forte-1"), /Atualização cadastral/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -123,11 +130,24 @@ function conectarWs() {
 }
 
 test("HTTP: register/login/me/logout com status certos", async () => {
-  const reg = await post("/api/auth/register", { nick: "Marina", senha: "senha-forte-1" });
-  assert.equal(reg.status, 201);
+  const semEmail = await post("/api/auth/register", { nick: "SemEmail", senha: "senha-forte-1" });
+  assert.equal(semEmail.status, 400);
+  const reg0 = await post("/api/auth/register", { nick: "Marina", senha: "senha-forte-1", email: "marina@teste.local", telefone: "(11) 99999-0001", aceitouTermos: true });
+  assert.equal(reg0.status, 201);
+  assert.equal(reg0.corpo.pendenteVerificacao, true);
+  assert.equal(reg0.corpo.token, undefined);
+  // sem verificar, login é barrado
+  const barrado = await post("/api/auth/login", { nick: "Marina", senha: "senha-forte-1" });
+  assert.equal(barrado.status, 400);
+  assert.equal(barrado.corpo.codigo, "email-nao-verificado");
+  const codigoErrado = await post("/api/auth/verify-email", { nick: "Marina", codigo: "000000" === reg0.corpo.codigoDev ? "111111" : "000000" });
+  assert.equal(codigoErrado.status, 400);
+  const reg = await post("/api/auth/verify-email", { nick: "Marina", codigo: reg0.corpo.codigoDev });
+  assert.equal(reg.status, 200);
   assert.equal(reg.corpo.user.nick, "Marina");
+  assert.equal(reg.corpo.user.cadastroCompleto, true);
 
-  const dup = await post("/api/auth/register", { nick: "marina", senha: "outra-senha-22" });
+  const dup = await post("/api/auth/register", { nick: "marina", senha: "outra-senha-22", email: "outra@teste.local", telefone: "(11) 99999-0002", aceitouTermos: true });
   assert.equal(dup.status, 400);
 
   const errado = await post("/api/auth/login", { nick: "Marina", senha: "senha-errada-9" });
@@ -146,8 +166,12 @@ test("HTTP: register/login/me/logout com status certos", async () => {
 });
 
 test("WS: sem token não entra; com token, identidade é a da conta (nick forjado ignorado)", async () => {
-  const dono = await post("/api/auth/register", { nick: "DonoDoNick", senha: "senha-forte-1" });
-  const impostor = await post("/api/auth/register", { nick: "Impostor", senha: "senha-forte-1" });
+  async function registrarVerificado(nick) {
+    const r0 = await post("/api/auth/register", { nick, senha: "senha-forte-1", email: nick.toLowerCase() + "@teste.local", telefone: "(11) 99999-0010", aceitouTermos: true });
+    return post("/api/auth/verify-email", { nick, codigo: r0.corpo.codigoDev });
+  }
+  const dono = await registrarVerificado("DonoDoNick");
+  const impostor = await registrarVerificado("Impostor");
 
   const c1 = conectarWs();
   await c1.pronto; await c1.esperar("hello");
@@ -182,4 +206,35 @@ test("corpo JSON não-objeto é 400, nunca 500 (HTTP e WS)", async () => {
   c.ws.send("null");
   assert.match((await c.esperar("error")).message, /objeto JSON/);
   c.ws.close();
+});
+
+test("termos/maior de 18 e canal de verificação são obrigatórios", () => {
+  const auth = new AuthManager(null);
+  assert.throws(
+    () => auth.registrar("Novo", "senha-forte-1", "novo@teste.local", "(11) 99999-0001", "email", false),
+    /termos.*maior de 18/);
+  const porTelefone = auth.registrar("Novo", "senha-forte-1", "novo@teste.local", "(11) 99999-0001", "telefone", true);
+  assert.equal(porTelefone.canal, "telefone");
+  assert.equal(porTelefone.pendenteVerificacao, true);
+  assert.throws(() => auth.login("Novo", "senha-forte-1"), /verificar teu e-mail/);
+  const { user } = auth.verificarEmail("Novo", porTelefone.codigo);
+  assert.equal(user.cadastroCompleto, true);
+  assert.equal(auth.login("Novo", "senha-forte-1").user.nick, "Novo");
+  // telefone inválido e e-mail inválido barrados
+  assert.throws(() => auth.registrar("Outro", "senha-forte-1", "sem-arroba", "(11) 99999-0001", "email", true), /E-mail inválido/);
+  assert.throws(() => auth.registrar("Outro", "senha-forte-1", "o@teste.local", "123", "email", true), /Telefone inválido/);
+});
+
+test("foto de perfil: valida formato/tamanho e aparece no perfil público", () => {
+  const auth = new AuthManager(null);
+  const reg = auth.registrar("Foto", "senha-forte-1", "foto@teste.local", "(11) 99999-0001", "email", true);
+  const { token } = auth.verificarEmail("Foto", reg.codigo);
+  const png1px = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+  const user = auth.atualizarAvatar(token, png1px);
+  assert.equal(user.avatar, png1px);
+  assert.equal(auth.perfilPublico(user.id).avatar, png1px);
+  assert.equal(auth.perfilPublico(user.id).email, undefined); // e-mail não vaza pros outros
+  assert.throws(() => auth.atualizarAvatar(token, "data:text/html;base64,PHNjcmlwdD4="), /Foto inválida/);
+  assert.throws(() => auth.atualizarAvatar(token, "data:image/png;base64," + "A".repeat(130000)), /grande demais/);
+  assert.equal(auth.atualizarAvatar(token, null).avatar, undefined);
 });
