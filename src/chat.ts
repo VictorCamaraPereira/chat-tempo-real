@@ -188,6 +188,11 @@ export class ChatManager {
     if (emUso) throw new ChatError(`O apelido "${nick}" já está online. Escolhe outro, mano.`);
     if (accountId && [...this.users.values()].some((u) => u.online && u.id !== id && u.accountId === accountId))
       throw new ChatError("Essa conta já está online em outra janela. Fecha a outra pra entrar aqui.");
+    // mesma conta entrando de novo substitui o registro offline dela —
+    // senão "Quem tá por aqui" repete a conta com vários horários
+    for (const antigo of [...this.users.values()])
+      if (!antigo.online && ChatManager.mesmaConta(antigo, nick, accountId))
+        this.users.delete(antigo.id);
     const user: User = {
       id, accountId, clientInstanceId, nick, room, online: true,
       joinedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(),
@@ -221,12 +226,25 @@ export class ChatManager {
     return { user, from };
   }
 
+  /** Identidade da presença: a conta manda; nick é o reserva (uso local). */
+  private static mesmaConta(u: User, nick: string, accountId?: string): boolean {
+    return accountId && u.accountId
+      ? u.accountId === accountId
+      : u.nick.toLowerCase() === nick.toLowerCase();
+  }
+
   leave(id: string): User | undefined {
     const user = this.users.get(id);
     if (!user) return undefined;
     user.online = false;
     user.lastSeenAt = new Date().toISOString();
     this.sentAt.delete(id);
+    // uma linha por conta: registros offline antigos dela somem, fica só
+    // este, com o horário mais recente
+    for (const antigo of [...this.users.values()])
+      if (antigo.id !== id && !antigo.online
+          && ChatManager.mesmaConta(antigo, user.nick, user.accountId))
+        this.users.delete(antigo.id);
     // mantém no máximo 20 offline recentes pra lista de presença não virar bagunça
     const offline = [...this.users.values()].filter((u) => !u.online)
       .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
@@ -235,7 +253,18 @@ export class ChatManager {
   }
 
   presence(): User[] {
-    return [...this.users.values()].sort((a, b) =>
+    // deduplica por conta mesmo se sobrar registro velho: online vence,
+    // senão fica o visto mais recente — nunca a mesma conta repetida
+    const porConta = new Map<string, User>();
+    for (const u of this.users.values()) {
+      const chave = u.accountId ?? `nick:${u.nick.toLowerCase()}`;
+      const atual = porConta.get(chave);
+      if (!atual
+          || (u.online && !atual.online)
+          || (u.online === atual.online && u.lastSeenAt > atual.lastSeenAt))
+        porConta.set(chave, u);
+    }
+    return [...porConta.values()].sort((a, b) =>
       Number(b.online) - Number(a.online) || a.nick.localeCompare(b.nick));
   }
 

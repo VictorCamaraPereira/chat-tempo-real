@@ -168,3 +168,24 @@ test("mescla entre instâncias: edição/exclusão não é desfeita pela cópia 
   assert.equal(b.history("geral")[0].deleted, true);
   assert.equal(b.history("geral")[0].text, "");
 });
+
+test("presença não repete a mesma conta com vários horários", () => {
+  const m = new ChatManager(false);
+  // entra e sai várias vezes (cada conexão tem id novo)
+  for (let i = 0; i < 5; i++) {
+    m.join(`conexao-${i}`, "Victor", "geral", "conta-v");
+    m.leave(`conexao-${i}`);
+  }
+  let presenca = m.presence().filter((u) => u.nick === "Victor");
+  assert.equal(presenca.length, 1);
+  assert.equal(presenca[0].online, false);
+  // voltou: continua uma linha só, agora online
+  m.join("conexao-nova", "Victor", "geral", "conta-v");
+  presenca = m.presence().filter((u) => u.nick === "Victor");
+  assert.equal(presenca.length, 1);
+  assert.equal(presenca[0].online, true);
+  // outra conta com nick parecido não é engolida
+  m.join("outra", "Ana", "geral", "conta-a");
+  m.leave("outra");
+  assert.equal(m.presence().length, 2);
+});

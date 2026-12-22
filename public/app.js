@@ -153,6 +153,16 @@ function renderSalas(rooms) {
 }
 
 function renderPresenca(users) {
+  // uma linha por conta: se vier repetida, online vence / horário mais novo
+  const porConta = new Map();
+  for (const u of users) {
+    const chave = u.accountId ?? `nick:${u.nick.toLowerCase()}`;
+    const atual = porConta.get(chave);
+    if (!atual || (u.online && !atual.online)
+        || (u.online === atual.online && u.lastSeenAt > atual.lastSeenAt))
+      porConta.set(chave, u);
+  }
+  users = [...porConta.values()];
   $("#presenca").innerHTML = users.map((u) => `<li class="${u.online ? "" : "offline"}">
     <span class="ponto ${u.online ? "on" : "off"}"></span>${esc(u.nick)}${u.nick === meuNick ? " (você)" : ""}
     <small>${u.online ? "online em #" + esc(u.room) : "offline · visto às " + new Date(u.lastSeenAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</small></li>`).join("")
