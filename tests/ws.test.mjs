@@ -173,3 +173,42 @@ test("mesma conta online em outra janela é recusada", async () => {
   assert.match((await c.esperar("error")).message, /já está online/);
   a.fechar(); c.fechar();
 });
+
+test("responder, editar e apagar em tempo real (e só o dono mexe)", async () => {
+  const { c: a } = await entrar("Kaique");
+  const { c: b } = await entrar("Lara");
+  await a.esperar("message"); // Lara entrou
+  a.enviar({ type: "message", text: "primeira versão" });
+  const original = (await b.esperar("message")).message;
+  await a.esperar("message"); // eco
+  // Lara responde citando
+  b.enviar({ type: "message", text: "respondendo essa", replyTo: original.id });
+  const resposta = (await a.esperar("message")).message;
+  assert.equal(resposta.replyTo.id, original.id);
+  assert.equal(resposta.replyTo.nick, "Kaique");
+  await b.esperar("message");
+  // Lara tenta editar/apagar a do Kaique: recusado
+  b.enviar({ type: "edit-message", id: original.id, text: "invadi" });
+  assert.match((await b.esperar("error")).message, /Só quem mandou/);
+  b.enviar({ type: "delete-message", id: original.id });
+  assert.match((await b.esperar("error")).message, /Só quem mandou/);
+  // Kaique edita a dele: Lara recebe a edição ao vivo
+  a.enviar({ type: "edit-message", id: original.id, text: "versão corrigida" });
+  const editada = (await b.esperar("message-edited")).message;
+  assert.equal(editada.text, "versão corrigida");
+  assert.ok(editada.editedAt);
+  await a.esperar("message-edited");
+  // Kaique apaga: vira lápide pra todo mundo
+  a.enviar({ type: "delete-message", id: original.id });
+  const apagada = (await b.esperar("message-deleted")).message;
+  assert.equal(apagada.deleted, true);
+  assert.equal(apagada.text, "");
+  await a.esperar("message-deleted");
+  // quem entra depois vê o histórico já editado/apagado
+  const { welcome } = await entrar("Mario");
+  const noHistorico = welcome.history.find((m) => m.id === original.id);
+  assert.equal(noHistorico.deleted, true);
+  const respostaHist = welcome.history.find((m) => m.id === resposta.id);
+  assert.equal(respostaHist.replyTo.text, "Mensagem apagada");
+  a.fechar(); b.fechar();
+});

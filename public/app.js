@@ -15,6 +15,10 @@ if (!instancia) {
   sessionStorage.setItem("chat-instancia", instancia);
 }
 const digitando = new Map();
+// mensagens da sala atual por id (pra responder/editar/apagar sem reler o DOM)
+const mensagensPorId = new Map();
+let respondendoA = null; // {id, nick, text}
+let editandoId = null;
 
 function status(texto, off = false) {
   const el = $("#status");
@@ -109,6 +113,10 @@ function tratar(m) {
         digitando.delete(m.message.nick); renderDigitando();
       }
       break;
+    case "message-edited":
+    case "message-deleted":
+      if (m.message.room === salaAtual) atualizarBolha(m.message);
+      break;
     case "presence":
       renderPresenca(m.users); renderSalas(m.rooms);
       break;
@@ -152,24 +160,168 @@ function renderPresenca(users) {
 }
 
 function bolha(m) {
-  if (m.system) return `<div class="msg sistema">— ${esc(m.text)} —</div>`;
+  if (m.system) return `<div class="msg sistema" data-id="${m.id}">— ${esc(m.text)} —</div>`;
   const hora = new Date(m.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-  return `<div class="msg ${m.nick === meuNick ? "minha" : ""}">
-    <span class="quem">${esc(m.nick)}</span><span class="hora">${hora}</span><p>${esc(m.text)}</p></div>`;
+  const minha = m.nick === meuNick;
+  if (m.deleted)
+    return `<div class="msg apagada ${minha ? "minha" : ""}" data-id="${m.id}">
+      <span class="quem">${esc(m.nick)}</span><span class="hora">${hora}</span><p>🚫 Mensagem apagada</p></div>`;
+  const citacao = m.replyTo
+    ? `<button type="button" class="resposta-de" data-ir-para="${m.replyTo.id}"><b>${esc(m.replyTo.nick)}</b>${esc(m.replyTo.text)}</button>`
+    : "";
+  const acoes = `<div class="acoes">
+      <button type="button" data-acao="responder" data-id="${m.id}">↩ responder</button>
+      ${minha ? `<button type="button" data-acao="editar" data-id="${m.id}">✏️ editar</button>
+      <button type="button" data-acao="apagar" data-id="${m.id}">🗑 apagar</button>` : ""}
+    </div>`;
+  return `<div class="msg ${minha ? "minha" : ""}" data-id="${m.id}">
+    <span class="quem">${esc(m.nick)}</span><span class="hora">${hora}</span>${m.editedAt ? `<span class="editada">(editada)</span>` : ""}
+    ${citacao}<p>${esc(m.text)}</p>${acoes}</div>`;
 }
 
 function renderHistorico(history) {
+  mensagensPorId.clear();
+  for (const m of history) mensagensPorId.set(m.id, m);
+  cancelarContexto();
   $("#mensagens").innerHTML = history.map(bolha).join("");
-  rolar();
+  rolar(true);
 }
 function acrescentar(m) {
-  $("#mensagens").insertAdjacentHTML("beforeend", bolha(m));
-  rolar();
-}
-function rolar() {
   const el = $("#mensagens");
-  el.scrollTop = el.scrollHeight;
+  const estavaNoFim = pertoDoFim();
+  mensagensPorId.set(m.id, m);
+  el.insertAdjacentHTML("beforeend", bolha(m));
+  // minha mensagem sempre desce; a dos outros desce se eu já estava no
+  // fim — se tô lendo o histórico, aparece o botão de mensagens novas
+  if (m.nick === meuNick || estavaNoFim) rolar();
+  else $("#novas-msgs").hidden = false;
 }
+function atualizarBolha(m) {
+  mensagensPorId.set(m.id, m);
+  const antiga = document.querySelector(`.msg[data-id="${m.id}"]`);
+  if (!antiga) return;
+  const tmp = document.createElement("div");
+  tmp.innerHTML = bolha(m);
+  antiga.replaceWith(tmp.firstElementChild);
+  // respostas citando ela acompanham o texto novo / a exclusão
+  for (const outra of mensagensPorId.values()) {
+    if (outra.replyTo?.id !== m.id) continue;
+    outra.replyTo.text = m.deleted ? "Mensagem apagada" : m.text.slice(0, 160);
+    const elOutra = document.querySelector(`.msg[data-id="${outra.id}"]`);
+    if (elOutra) {
+      const t = document.createElement("div");
+      t.innerHTML = bolha(outra);
+      elOutra.replaceWith(t.firstElementChild);
+    }
+  }
+  if (editandoId === m.id && m.deleted) cancelarContexto();
+}
+function pertoDoFim() {
+  const el = $("#mensagens");
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+}
+function rolar(instantaneo = false) {
+  const el = $("#mensagens");
+  $("#novas-msgs").hidden = true;
+  // dois frames: espera o layout assentar (fonte/altura da bolha) pra
+  // descer até o fim de verdade, não até onde o fim estava antes
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    el.scrollTo({ top: el.scrollHeight, behavior: instantaneo ? "auto" : "smooth" });
+  }));
+}
+$("#mensagens").addEventListener("scroll", () => {
+  if (pertoDoFim()) $("#novas-msgs").hidden = true;
+});
+$("#novas-msgs").addEventListener("click", () => rolar());
+
+// --- responder / editar / apagar ---
+function mostrarBarraContexto(texto) {
+  $("#barra-contexto-texto").textContent = texto;
+  $("#barra-contexto").hidden = false;
+}
+function cancelarContexto() {
+  respondendoA = null; editandoId = null;
+  $("#barra-contexto").hidden = true;
+}
+function comecarResponder(m) {
+  if (!m || m.system || m.deleted) return;
+  editandoId = null;
+  respondendoA = { id: m.id, nick: m.nick, text: m.text };
+  mostrarBarraContexto(`↩ Respondendo a ${m.nick}: ${m.text.slice(0, 90)}`);
+  $("#texto").focus();
+}
+function comecarEditar(m) {
+  if (!m || m.system || m.deleted) return;
+  respondendoA = null;
+  editandoId = m.id;
+  $("#texto").value = m.text;
+  $("#contador").textContent = String(500 - m.text.length);
+  mostrarBarraContexto("✏️ Editando tua mensagem — Enter salva, ✕ cancela");
+  $("#texto").focus();
+}
+$("#barra-contexto-cancelar").addEventListener("click", () => {
+  if (editandoId !== null) { $("#texto").value = ""; $("#contador").textContent = "500"; }
+  cancelarContexto();
+  $("#texto").focus();
+});
+$("#mensagens").addEventListener("click", (e) => {
+  const irPara = e.target.closest("[data-ir-para]");
+  if (irPara) {
+    const alvo = document.querySelector(`.msg[data-id="${irPara.dataset.irPara}"]`);
+    if (alvo) {
+      alvo.scrollIntoView({ behavior: "smooth", block: "center" });
+      alvo.classList.add("destaque");
+      setTimeout(() => alvo.classList.remove("destaque"), 1600);
+    }
+    return;
+  }
+  const botao = e.target.closest("[data-acao]");
+  if (!botao) return;
+  const m = mensagensPorId.get(Number(botao.dataset.id));
+  if (botao.dataset.acao === "responder") comecarResponder(m);
+  else if (botao.dataset.acao === "editar") comecarEditar(m);
+  else if (botao.dataset.acao === "apagar" && confirm("Apagar essa mensagem pra todo mundo?")) {
+    if (!enviar({ type: "delete-message", id: m.id }))
+      $("#digitando").textContent = "⚠ Sem conexão agora — tenta apagar de novo quando voltar.";
+  }
+});
+
+// deslizar a bolha pro ladinho = responder (igual WhatsApp)
+(function deslizarParaResponder() {
+  const caixa = $("#mensagens");
+  let bolhaAtual = null, x0 = 0, y0 = 0, dx = 0, arrastando = false;
+  caixa.addEventListener("pointerdown", (e) => {
+    const el = e.target.closest(".msg:not(.sistema):not(.apagada)");
+    if (!el || e.target.closest("button")) return;
+    bolhaAtual = el; x0 = e.clientX; y0 = e.clientY; dx = 0; arrastando = false;
+  });
+  caixa.addEventListener("pointermove", (e) => {
+    if (!bolhaAtual) return;
+    const ddx = e.clientX - x0, ddy = e.clientY - y0;
+    if (!arrastando && Math.abs(ddx) > 12 && Math.abs(ddx) > Math.abs(ddy) * 1.4) {
+      arrastando = true;
+      bolhaAtual.classList.add("arrastando");
+      bolhaAtual.setPointerCapture?.(e.pointerId);
+    }
+    if (arrastando) {
+      dx = Math.max(-90, Math.min(90, ddx));
+      bolhaAtual.style.transform = `translateX(${dx}px)`;
+    }
+  });
+  const soltar = () => {
+    if (!bolhaAtual) return;
+    const el = bolhaAtual, distancia = dx;
+    bolhaAtual = null; arrastando = false; dx = 0;
+    el.classList.remove("arrastando");
+    el.classList.add("voltando");
+    el.style.transform = "";
+    setTimeout(() => el.classList.remove("voltando"), 200);
+    if (Math.abs(distancia) >= 56)
+      comecarResponder(mensagensPorId.get(Number(el.dataset.id)));
+  };
+  caixa.addEventListener("pointerup", soltar);
+  caixa.addEventListener("pointercancel", soltar);
+})();
 function renderDigitando() {
   const nomes = [...digitando.keys()].filter((n) => n !== meuNick);
   $("#digitando").textContent = nomes.length
@@ -204,11 +356,20 @@ $("#form-msg").addEventListener("submit", (e) => {
   e.preventDefault();
   const texto = $("#texto").value.trim();
   if (!texto) return;
-  if (!enviar({ type: "message", text: texto })) {
+  const payload = editandoId !== null
+    ? { type: "edit-message", id: editandoId, text: texto }
+    : { type: "message", text: texto, ...(respondendoA ? { replyTo: respondendoA.id } : {}) };
+  if (!enviar(payload)) {
     $("#digitando").textContent = "⚠ Sem conexão agora — teu texto ficou aí, manda de novo quando voltar.";
     return;
   }
   $("#texto").value = ""; $("#contador").textContent = "500";
+  cancelarContexto();
+  rolar(); // mandou, desce junto — a bolha confirma quando o servidor ecoa
+});
+$("#texto").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && (respondendoA || editandoId !== null))
+    $("#barra-contexto-cancelar").click();
 });
 $("#texto").addEventListener("input", (e) => {
   $("#contador").textContent = String(500 - e.target.value.length);

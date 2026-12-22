@@ -13,6 +13,13 @@ export interface User {
   lastSeenAt: string;
 }
 
+export interface ReplyRef {
+  id: number;
+  nick: string;
+  /** trecho da mensagem original (apagada vira "Mensagem apagada") */
+  text: string;
+}
+
 export interface Message {
   id: number;
   room: string;
@@ -21,6 +28,13 @@ export interface Message {
   text: string;
   at: string;
   system?: boolean;
+  /** resposta a outra mensagem da mesma sala */
+  replyTo?: ReplyRef;
+  editedAt?: string;
+  /** apagada pelo dono: fica a lápide, o texto some */
+  deleted?: boolean;
+  /** sobe a cada edição/exclusão — na mescla entre instâncias, a maior vence */
+  rev?: number;
 }
 
 export class ChatError extends Error {}
@@ -87,8 +101,8 @@ export class ChatManager {
     this.pushMessage("dev", "Atendente", "Sala dev aberta: tragam seus bugs, a gente resolve no balcão.", new Date(agora - 50 * 60000));
   }
 
-  private pushMessage(room: string, nick: string, text: string, at = new Date(), system = false, accountId?: string): Message {
-    const msg: Message = { id: this.nextId++, room, nick, accountId, text, at: at.toISOString(), system };
+  private pushMessage(room: string, nick: string, text: string, at = new Date(), system = false, accountId?: string, replyTo?: ReplyRef): Message {
+    const msg: Message = { id: this.nextId++, room, nick, accountId, text, at: at.toISOString(), system, replyTo, rev: 0 };
     const list = this.rooms.get(room)!;
     list.push(msg);
     if (list.length > HISTORY_LIMIT) list.splice(0, list.length - HISTORY_LIMIT);
@@ -115,8 +129,14 @@ export class ChatManager {
       const porId = new Map<number, Message>();
       for (const m of this.rooms.get(nome) ?? []) porId.set(m.id, m);
       for (const m of msgs)
-        if (m && typeof m.id === "number" && typeof m.text === "string")
-          porId.set(m.id, { ...m, room: nome });
+        if (m && typeof m.id === "number" && typeof m.text === "string") {
+          // id repetido: vence a revisão maior (edição/exclusão feita
+          // nesta instância não é desfeita pela cópia velha do Blob, e
+          // vice-versa). Empate: a persistida vence (seed demo).
+          const atual = porId.get(m.id);
+          if (!atual || (m.rev ?? 0) >= (atual.rev ?? 0))
+            porId.set(m.id, { ...m, room: nome });
+        }
       const lista = [...porId.values()].sort((a, b) => a.id - b.id);
       this.rooms.set(nome, lista.slice(-HISTORY_LIMIT));
     }
@@ -229,16 +249,70 @@ export class ChatManager {
     return user;
   }
 
-  sendMessage(id: string, rawText: unknown, now = Date.now()): Message {
+  sendMessage(id: string, rawText: unknown, now = Date.now(), replyToId?: unknown): Message {
     const user = this.requireUser(id);
     const text = validateMessage(rawText);
+    let replyTo: ReplyRef | undefined;
+    if (replyToId !== undefined && replyToId !== null) {
+      const alvo = this.findMessage(user.room, replyToId);
+      if (!alvo || alvo.system)
+        throw new ChatError("A mensagem que tu tá respondendo não existe mais nessa sala.");
+      replyTo = {
+        id: alvo.id, nick: alvo.nick,
+        text: alvo.deleted ? "Mensagem apagada" : alvo.text.slice(0, 160),
+      };
+    }
     const stamps = (this.sentAt.get(id) ?? []).filter((t) => now - t < RATE_LIMIT.windowMs);
     if (stamps.length >= RATE_LIMIT.max)
       throw new ChatError("Calma aí, mano: muitas mensagens seguidas. Espera uns segundos.");
     stamps.push(now);
     this.sentAt.set(id, stamps);
     user.lastSeenAt = new Date(now).toISOString();
-    return this.pushMessage(user.room, user.nick, text, new Date(now), false, user.accountId);
+    return this.pushMessage(user.room, user.nick, text, new Date(now), false, user.accountId, replyTo);
+  }
+
+  private findMessage(room: string, rawId: unknown): Message | undefined {
+    if (typeof rawId !== "number" || !Number.isInteger(rawId)) return undefined;
+    return this.rooms.get(room)?.find((m) => m.id === rawId);
+  }
+
+  /** Só o dono mexe na própria mensagem (conta manda; nick é o reserva local). */
+  private ownMessage(id: string, rawId: unknown): { user: User; msg: Message } {
+    const user = this.requireUser(id);
+    const msg = this.findMessage(user.room, rawId);
+    if (!msg || msg.system)
+      throw new ChatError("Mensagem não encontrada nessa sala.");
+    const dono = msg.accountId && user.accountId
+      ? msg.accountId === user.accountId
+      : msg.nick === user.nick;
+    if (!dono) throw new ChatError("Só quem mandou pode editar ou apagar essa mensagem.");
+    if (msg.deleted) throw new ChatError("Essa mensagem já foi apagada.");
+    return { user, msg };
+  }
+
+  editMessage(id: string, rawId: unknown, rawText: unknown, now = Date.now()): Message {
+    const { user, msg } = this.ownMessage(id, rawId);
+    msg.text = validateMessage(rawText);
+    msg.editedAt = new Date(now).toISOString();
+    msg.rev = (msg.rev ?? 0) + 1;
+    // quem respondeu citando ela vê o texto novo no trecho
+    for (const outra of this.rooms.get(msg.room) ?? [])
+      if (outra.replyTo?.id === msg.id) outra.replyTo.text = msg.text.slice(0, 160);
+    user.lastSeenAt = new Date(now).toISOString();
+    return msg;
+  }
+
+  deleteMessage(id: string, rawId: unknown, now = Date.now()): Message {
+    const { user, msg } = this.ownMessage(id, rawId);
+    msg.text = "";
+    msg.deleted = true;
+    msg.editedAt = new Date(now).toISOString();
+    msg.rev = (msg.rev ?? 0) + 1;
+    // a citação nas respostas também some — apagar é apagar
+    for (const outra of this.rooms.get(msg.room) ?? [])
+      if (outra.replyTo?.id === msg.id) outra.replyTo.text = "Mensagem apagada";
+    user.lastSeenAt = new Date(now).toISOString();
+    return msg;
   }
 
   systemMessage(room: string, text: string): Message {

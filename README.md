@@ -25,6 +25,9 @@ Abra `http://localhost:4103`, **crie sua conta** (apelido + senha) ou faça logi
 - **Salas**: geral, dev, games, musica + criar sala nova pelo botão `+`; mensagens isoladas por sala
 - **Presença online/offline**: lista de quem está online (e em qual sala) e quem saiu, com horário da última vez visto; avisos de entrada/saída na conversa
 - **Histórico** das últimas 50 mensagens ao entrar/trocar de sala (produção sem mensagens demo: sala nasce vazia)
+- **Responder** mensagem específica: desliza a bolha pro ladinho (ou botão ↩ responder) e a resposta vai com a citação; tocar na citação volta pra mensagem original
+- **Editar e apagar** a própria mensagem (botões na bolha): edição ganha selo "(editada)", exclusão vira "Mensagem apagada" pra todo mundo — inclusive dentro da citação de quem respondeu. Só o dono mexe, o servidor confere pela conta
+- **Autoscroll**: mandou, a tela desce junto; mensagem dos outros desce se tu já tá no fim, senão aparece o botão "↓ mensagens novas" sem te arrastar do histórico
 - **"Está digitando…"** em tempo real
 - Apelido único **por conta registrada** e entre os online; validação de apelido, sala e tamanho da mensagem (500 caracteres)
 - **Anti-flood**: máximo de 10 mensagens a cada 10 segundos por pessoa
@@ -33,9 +36,9 @@ Abra `http://localhost:4103`, **crie sua conta** (apelido + senha) ou faça logi
 
 ## Protocolo WebSocket (`/ws`, JSON)
 
-Cliente → servidor: `join {token, room}` (token da conta; nick vem do servidor), `message {text}`, `typing`, `switch-room {room}`, `create-room {room}`, `ping`.
+Cliente → servidor: `join {token, room}` (token da conta; nick vem do servidor), `message {text, replyTo?}`, `edit-message {id, text}`, `delete-message {id}`, `typing`, `switch-room {room}`, `create-room {room}`, `ping`.
 
-Servidor → cliente: `hello`, `welcome {you, history, users, rooms}`, `message {message}`, `presence {users, rooms}`, `rooms`, `room-created`, `switched`, `typing {nick, room}`, `pong`, `error {message}`.
+Servidor → cliente: `hello`, `welcome {you, history, users, rooms}`, `message {message}`, `message-edited {message}`, `message-deleted {message}`, `presence {users, rooms}`, `rooms`, `room-created`, `switched`, `typing {nick, room}`, `pong`, `error {message}`.
 
 `GET /api/health` mostra quantos estão online e as salas.
 

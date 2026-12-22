@@ -240,10 +240,23 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
             break;
           }
           case "message": {
-            const message = manager.sendMessage(client.id, msg.text);
+            const message = manager.sendMessage(client.id, msg.text, Date.now(), msg.replyTo);
             broadcastRoom(message.room, { type: "message", message });
             // Persiste o histórico no Blob (falha aqui não desfaz a
             // mensagem já entregue; só registra).
+            if (persistence)
+              await persistence.salvarHistorico(manager).catch((e) => console.error("salvarHistorico:", e));
+            break;
+          }
+          case "edit-message":
+          case "delete-message": {
+            const message = msg.type === "edit-message"
+              ? manager.editMessage(client.id, msg.id, msg.text)
+              : manager.deleteMessage(client.id, msg.id);
+            broadcastRoom(message.room, {
+              type: msg.type === "edit-message" ? "message-edited" : "message-deleted",
+              message,
+            });
             if (persistence)
               await persistence.salvarHistorico(manager).catch((e) => console.error("salvarHistorico:", e));
             break;

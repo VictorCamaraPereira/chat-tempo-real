@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Recado da Lanchonete — Chat em Tempo Real</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?v=2">
 </head>
 <body>
 <div class="xadrez" aria-hidden="true"></div>
@@ -41,7 +41,12 @@
   <section class="conversa">
     <h2 id="titulo-sala">#geral</h2>
     <div id="mensagens" aria-live="polite"></div>
+    <button id="novas-msgs" type="button" hidden>↓ mensagens novas</button>
     <p id="digitando" class="digitando"></p>
+    <div id="barra-contexto" hidden>
+      <span id="barra-contexto-texto"></span>
+      <button id="barra-contexto-cancelar" type="button" aria-label="Cancelar">✕</button>
+    </div>
     <form id="form-msg">
       <input id="texto" maxlength="500" placeholder="Escreve teu recado e aperta Enter…" autocomplete="off">
       <span id="contador">500</span>
@@ -50,6 +55,6 @@
   </section>
 </main>
 <footer>Node + TypeScript + WebSocket (ws) · conta com senha (scrypt no servidor) · histórico em memória da instância · sala direta: <code>?room=dev</code></footer>
-<script src="/app.js"></script>
+<script src="/app.js?v=2"></script>
 </body>
 </html>

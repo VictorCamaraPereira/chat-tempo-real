@@ -105,3 +105,66 @@ test("usersInRoom filtra por sala", () => {
   assert.equal(m.usersInRoom("geral").length, 2);
   assert.equal(m.usersInRoom("dev").length, 1);
 });
+
+test("responder cita a mensagem certa e valida o alvo", () => {
+  const m = new ChatManager(false);
+  m.join("1", "Victor", "geral", "conta-v");
+  m.join("2", "Ana", "geral", "conta-a");
+  const original = m.sendMessage("2", "alguém viu o jogo?");
+  const resposta = m.sendMessage("1", "vi sim!", Date.now(), original.id);
+  assert.equal(resposta.replyTo.id, original.id);
+  assert.equal(resposta.replyTo.nick, "Ana");
+  assert.match(resposta.replyTo.text, /jogo/);
+  assert.throws(() => m.sendMessage("1", "oi", Date.now(), 9999), /não existe mais/);
+  assert.throws(() => m.sendMessage("1", "oi", Date.now(), "abc"), /não existe mais/);
+  const sistema = m.systemMessage("geral", "Ana entrou na sala");
+  assert.throws(() => m.sendMessage("1", "oi", Date.now(), sistema.id), /não existe mais/);
+  // alvo de outra sala não vale
+  m.join("3", "Bia", "dev", "conta-b");
+  const deDev = m.sendMessage("3", "segredo do dev");
+  assert.throws(() => m.sendMessage("1", "oi", Date.now(), deDev.id), /não existe mais/);
+});
+
+test("editar e apagar: só o dono, citação acompanha, lápide fica", () => {
+  const m = new ChatManager(false);
+  m.join("1", "Victor", "geral", "conta-v");
+  m.join("2", "Ana", "geral", "conta-a");
+  const msg = m.sendMessage("1", "texto com erro");
+  const resposta = m.sendMessage("2", "entendi", Date.now(), msg.id);
+  assert.throws(() => m.editMessage("2", msg.id, "invadi"), /Só quem mandou/);
+  assert.throws(() => m.deleteMessage("2", msg.id), /Só quem mandou/);
+  const editada = m.editMessage("1", msg.id, "texto corrigido");
+  assert.equal(editada.text, "texto corrigido");
+  assert.ok(editada.editedAt);
+  assert.equal(resposta.replyTo.text, "texto corrigido");
+  assert.throws(() => m.editMessage("1", msg.id, "   "), ChatError);
+  assert.throws(() => m.editMessage("1", 9999, "oi"), /não encontrada/);
+  const apagada = m.deleteMessage("1", msg.id);
+  assert.equal(apagada.deleted, true);
+  assert.equal(apagada.text, "");
+  assert.equal(resposta.replyTo.text, "Mensagem apagada");
+  assert.throws(() => m.deleteMessage("1", msg.id), /já foi apagada/);
+  assert.throws(() => m.editMessage("1", msg.id, "voltei"), /já foi apagada/);
+  // responder a apagada cita a lápide, sem ressuscitar o texto
+  const depois = m.sendMessage("2", "o que era?", Date.now(), msg.id);
+  assert.equal(depois.replyTo.text, "Mensagem apagada");
+});
+
+test("mescla entre instâncias: edição/exclusão não é desfeita pela cópia velha", () => {
+  const a = new ChatManager(false);
+  a.join("1", "Victor", "geral", "conta-v");
+  const msg = a.sendMessage("1", "versão um");
+  const snapshotVelho = JSON.parse(JSON.stringify(a.snapshotHistorico()));
+  a.editMessage("1", msg.id, "versão dois");
+  a.mesclarHistorico(snapshotVelho); // Blob ainda tinha a versão um
+  assert.equal(a.history("geral")[0].text, "versão dois");
+  // e o contrário: instância atrasada recebe a edição pelo snapshot novo
+  const b = new ChatManager(false);
+  b.mesclarHistorico(snapshotVelho);
+  b.mesclarHistorico(JSON.parse(JSON.stringify(a.snapshotHistorico())));
+  assert.equal(b.history("geral")[0].text, "versão dois");
+  a.deleteMessage("1", msg.id);
+  b.mesclarHistorico(JSON.parse(JSON.stringify(a.snapshotHistorico())));
+  assert.equal(b.history("geral")[0].deleted, true);
+  assert.equal(b.history("geral")[0].text, "");
+});
