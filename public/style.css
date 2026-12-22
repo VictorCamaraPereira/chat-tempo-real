@@ -11,9 +11,12 @@ header{display:flex;align-items:center;gap:18px;padding:14px 24px;background:var
 .status{margin-left:auto;font-family:'Courier New',monospace;font-weight:bold;font-size:13px;
   background:var(--creme);color:var(--teal-escuro);padding:5px 12px;border-radius:20px}
 .status.off{color:var(--cereja)}
-.entrada{flex:1;display:grid;place-items:center;padding:30px}
+/* cadastro é alto no celular: quem rola é a área de entrada,
+   senão o body (100dvh + overflow hidden) corta o formulário */
+.entrada{flex:1;min-height:0;display:grid;place-items:start center;padding:30px;
+  overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .entrada form{background:#fff;border:3px solid var(--teal);border-radius:14px;padding:28px;
-  box-shadow:6px 6px 0 var(--rosa);text-align:center;max-width:380px;width:100%}
+  box-shadow:6px 6px 0 var(--rosa);text-align:center;max-width:380px;width:100%;margin:auto}
 .entrada h2{font-family:Georgia,serif;font-style:italic;color:var(--teal-escuro)}
 .entrada input{width:100%;padding:12px;font-size:17px;border:2px solid var(--teal);border-radius:8px;margin-bottom:12px}
 .entrada button{width:100%;background:var(--cereja);color:#fff;font-size:17px;font-weight:bold;
@@ -80,7 +83,9 @@ footer{text-align:center;padding:12px;font-size:12.5px;font-style:italic;color:#
   aside{border-right:none;border-bottom:3px dashed var(--cereja);max-height:32dvh}
   .conversa{padding:12px 12px;min-height:0}
   .letreiro{font-size:25px}.msg{max-width:88%}
-  header{padding:10px 14px;gap:8px}.slogan{display:none}}
+  header{padding:10px 14px;gap:8px}.slogan{display:none}
+  .entrada{padding:16px 14px}.entrada form{padding:20px 18px}
+  footer{padding:8px}}
 
 [hidden]{display:none!important}
 

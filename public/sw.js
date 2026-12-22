@@ -1,8 +1,8 @@
 /* Service worker do Recado da Lanchonete (PWA instalável).
    Casca do app em cache pra abrir rápido/instalado; conversa, conta e
    WebSocket SEMPRE da rede — nada de mensagem velha fingindo ser nova. */
-const CACHE = "lanchonete-v4";
-const CASCA = ["/", "/index.html", "/style.css?v=4", "/app.js?v=4",
+const CACHE = "lanchonete-v5";
+const CASCA = ["/", "/index.html", "/style.css?v=5", "/app.js?v=5",
   "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (e) => {
