@@ -46,5 +46,6 @@
       "source": "/api/auth/atualizar-cadastro",
       "destination": "/api/server?rota=auth-atualizar"
     }
-  ]
+  ],
+  "buildCommand": "node scripts/gerar-icones.mjs"
 }
