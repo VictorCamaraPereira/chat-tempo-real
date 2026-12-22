@@ -298,7 +298,18 @@ export class AuthManager {
     return this.publico(conta, true);
   }
 
-  login(rawNick: unknown, rawSenha: unknown): { user: UsuarioPublico; token: string } {
+  /** Sem provedor de envio ligado, não tranca a pessoa fora: abre sessão
+   *  mantendo emailVerificado=false (verificação cobra quando ligar). */
+  liberarSemEnvio(rawNick: unknown): { user: UsuarioPublico; token: string } {
+    const nick = validateNick(rawNick);
+    const conta = this.contas.get(nick.toLowerCase());
+    if (!conta) throw new AuthError("Conta não encontrada.");
+    const token = this.abrirSessao(conta.id);
+    this.salvar();
+    return { user: this.publico(conta, true), token };
+  }
+
+  login(rawNick: unknown, rawSenha: unknown, permitirSemVerificacao = false): { user: UsuarioPublico; token: string } {
     const nick = validateNick(rawNick);
     const senha = typeof rawSenha === "string" ? rawSenha : "";
     const conta = this.contas.get(nick.toLowerCase());
@@ -310,7 +321,7 @@ export class AuthManager {
       throw new AuthError("Apelido ou senha não conferem.");
     if (!conta.email || !conta.telefone)
       throw new AuthError("Atualização cadastral obrigatória: confirma teu e-mail e telefone pra continuar.", "atualizacao-cadastral");
-    if (!conta.emailVerificado)
+    if (!conta.emailVerificado && !permitirSemVerificacao)
       throw new AuthError("Falta verificar teu e-mail — te mandamos um código de 6 números.", "email-nao-verificado");
     const token = this.abrirSessao(conta.id);
     this.salvar();

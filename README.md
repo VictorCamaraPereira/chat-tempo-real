@@ -16,7 +16,7 @@ Abra `http://localhost:4103`, **crie sua conta** (apelido + senha) ou faça logi
 
 - **Criar conta** com apelido + **e-mail + telefone** + senha, escolhendo verificar por **e-mail ou telefone (SMS)** com código de 6 números (vale 15 minutos, 5 tentativas); checkbox obrigatório de **termos de uso + maior de 18 anos**. Sem verificar, não entra
 - **Contas antigas** (sem e-mail/telefone) passam por **atualização cadastral obrigatória** no login: confirmam e-mail, telefone, termos/maioridade e verificam pelo canal escolhido
-- Envio do código: e-mail via **Resend** (`RESEND_API_KEY` + `EMAIL_FROM`) e SMS via **Twilio** (`TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` + `TWILIO_FROM`) nas variáveis do projeto. Sem configurar, a tela avisa que o envio não tá ligado — nada de fingir que enviou
+- Envio do código: e-mail via **Resend** (`RESEND_API_KEY` + `EMAIL_FROM`) ou **SMTP/Gmail** (`GMAIL_USER` + `GMAIL_APP_PASSWORD`, ou `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`) e SMS via **Twilio** (`TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` + `TWILIO_FROM`) nas variáveis do projeto. Se o canal escolhido não estiver ligado, tenta o outro; se nenhum estiver, a entrada é liberada com verificação pendente (nunca tranca a pessoa fora) e `/api/health` mostra `canais: {email, sms}`
 - **Foto de perfil**: toca na tua foto na barra lateral, escolhe a imagem (reduz pra 256px no navegador) e ela aparece na presença, nas mensagens e nas conversas
 - Auth **no servidor local**: senha com **scrypt + salt por conta**, sessão com token aleatório (no disco fica só o SHA-256 do token), validade de 7 dias
 - Contas/sessões persistem em `data/contas.json` (fora do Git; `CHAT_DATA_FILE` muda o caminho) — reiniciar o servidor não apaga conta nem derruba login

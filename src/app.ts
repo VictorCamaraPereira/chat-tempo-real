@@ -6,7 +6,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { ChatManager, ChatError } from "./chat";
 import { AuthManager, AuthError } from "./auth";
 import type { AuthPersistence } from "./blob-auth";
-import { enviarCodigo, canalConfigurado, emailDevLocal } from "./email";
+import { enviarCodigo, canalConfigurado, emailConfigurado, smsConfigurado, emailDevLocal } from "./email";
 
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
 const MIME: Record<string, string> = {
@@ -89,6 +89,7 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
             salas: manager.roomNames(),
             salasInfo: manager.roomsInfo(),
             contas: auth.totalContas(),
+            canais: { email: emailConfigurado(), sms: smsConfigurado() },
             limpeza: relatorio,
           }));
         })
@@ -137,6 +138,42 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
     return header.startsWith("Bearer ") ? header.slice(7) : "";
   }
 
+
+  // Tenta o canal escolhido; se não configurado, tenta o outro. Se nenhum
+  // provedor estiver ligado (ou o envio falhar), libera a entrada com
+  // verificação pendente em vez de trancar a pessoa fora do chat.
+  async function responderVerificacao(
+    res: http.ServerResponse, status: number,
+    resultado: { user: { nick: string; email?: string; telefone?: string }; codigo?: string; canal?: "email" | "telefone" },
+  ): Promise<void> {
+    const canal = resultado.canal ?? "email";
+    const destino = { email: resultado.user.email!, telefone: resultado.user.telefone };
+    let envio = await enviarCodigo(canal, destino, resultado.user.nick, resultado.codigo!);
+    let canalUsado = canal;
+    if (envio !== "enviado") {
+      const outro = canal === "email" ? "telefone" : "email";
+      if (canalConfigurado(outro)) {
+        const envio2 = await enviarCodigo(outro, destino, resultado.user.nick, resultado.codigo!);
+        if (envio2 === "enviado") { envio = envio2; canalUsado = outro; }
+      }
+    }
+    if (envio === "enviado" || emailDevLocal())
+      return json(res, status, {
+        user: resultado.user, pendenteVerificacao: true, canal: canalUsado,
+        codigoEnviado: true, canalConfigurado: true,
+        ...(emailDevLocal() ? { codigoDev: resultado.codigo } : {}),
+      });
+    const liberado = auth.liberarSemEnvio(resultado.user.nick);
+    if (persistence) await persistence.salvar(auth);
+    return json(res, status, {
+      user: liberado.user, token: liberado.token,
+      pendenteVerificacao: false, verificacaoPendente: true,
+      canal, codigoEnviado: false, canalConfigurado: canalConfigurado(canal),
+      aviso: "Envio de código ainda não ligado no servidor — entrada liberada, verificação fica pendente.",
+      ...(emailDevLocal() ? { codigoDev: resultado.codigo } : {}),
+    });
+  }
+
   async function handleAuth(req: http.IncomingMessage, res: http.ServerResponse, rota: string): Promise<void> {
     try {
       if (persistence) await persistence.carregar(auth);
@@ -148,16 +185,7 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
         if (persistence) await persistence.salvar(auth);
         if (!resultado.pendenteVerificacao)
           return json(res, 201, { user: resultado.user, token: resultado.token });
-        const canal = resultado.canal ?? "email";
-        const envio = await enviarCodigo(canal, { email: resultado.user.email!, telefone: resultado.user.telefone }, resultado.user.nick, resultado.codigo!);
-        return json(res, 201, {
-          user: resultado.user,
-          pendenteVerificacao: true,
-          canal,
-          codigoEnviado: envio === "enviado",
-          canalConfigurado: canalConfigurado(canal),
-          ...(emailDevLocal() ? { codigoDev: resultado.codigo } : {}),
-        });
+        return responderVerificacao(res, 201, resultado);
       }
       if (req.method === "POST" && rota === "/api/auth/verify-email") {
         const corpo = await lerCorpo(req);
@@ -181,17 +209,11 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
         if (persistence) await persistence.salvar(auth);
         if (!resultado.pendenteVerificacao)
           return json(res, 200, { user: resultado.user, token: resultado.token });
-        const canal = resultado.canal ?? "email";
-        const envio = await enviarCodigo(canal, { email: resultado.user.email!, telefone: resultado.user.telefone }, resultado.user.nick, resultado.codigo!);
-        return json(res, 200, {
-          user: resultado.user, pendenteVerificacao: true, canal,
-          codigoEnviado: envio === "enviado", canalConfigurado: canalConfigurado(canal),
-          ...(emailDevLocal() ? { codigoDev: resultado.codigo } : {}),
-        });
+        return responderVerificacao(res, 200, resultado);
       }
       if (req.method === "POST" && rota === "/api/auth/login") {
         const corpo = await lerCorpo(req);
-        const resultado = auth.login(corpo.nick, corpo.senha);
+        const resultado = auth.login(corpo.nick, corpo.senha, !emailConfigurado() && !smsConfigurado() && !emailDevLocal());
         if (persistence) await persistence.salvar(auth);
         return json(res, 200, resultado);
       }
