@@ -163,6 +163,12 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
         codigoEnviado: true, canalConfigurado: true,
         ...(emailDevLocal() ? { codigoDev: resultado.codigo } : {}),
       });
+    if (emailConfigurado() || smsConfigurado())
+      return json(res, status, {
+        user: resultado.user, pendenteVerificacao: true, verificacaoPendente: true,
+        canal, codigoEnviado: false, canalConfigurado: canalConfigurado(canal),
+        aviso: "Não consegui enviar o código agora. Confere os dados e toca em reenviar.",
+      });
     const liberado = auth.liberarSemEnvio(resultado.user.nick);
     if (persistence) await persistence.salvar(auth);
     return json(res, status, {

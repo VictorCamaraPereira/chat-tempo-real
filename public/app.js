@@ -73,7 +73,8 @@ $("#reenviar-codigo").addEventListener("click", async () => {
     const dados = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(dados.erro || "Deu ruim, tenta de novo.");
     if (dados.codigoDev) $("#codigo").value = dados.codigoDev;
-    $("#codigo-sub").textContent = dados.canalConfigurado === false
+    $("#codigo-sub").textContent = dados.codigoEnviado === false && dados.aviso ? dados.aviso
+    : dados.canalConfigurado === false
       ? `O envio por ${dados.canal === "telefone" ? "SMS" : "e-mail"} ainda não foi configurado neste servidor — avisa o dono pra configurar e pede pra reenviar.`
       : `Código novo enviado pro teu ${dados.canal === "telefone" ? "telefone por SMS" : "e-mail"}. Vale 15 minutos.`;
   } catch (err) { $("#codigo-erro").textContent = err.message; }
@@ -231,7 +232,8 @@ function mostrarCodigo(nick, dados = {}) {
   $("#form-codigo").hidden = false;
   $("#codigo-erro").textContent = "";
   const canal = dados.canal ?? "email";
-  $("#codigo-sub").textContent = dados.canalConfigurado === false
+  $("#codigo-sub").textContent = dados.codigoEnviado === false && dados.aviso ? dados.aviso
+    : dados.canalConfigurado === false
     ? `Conta criada! Mas o envio por ${canal === "telefone" ? "SMS" : "e-mail"} ainda não foi configurado neste servidor — avisa o dono pra ligar ${canal === "telefone" ? "o Twilio (TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN + TWILIO_FROM)" : "o Resend (RESEND_API_KEY + EMAIL_FROM)"} e pede pra reenviar o código.`
     : `Te mandamos um código de 6 números pro teu ${canal === "telefone" ? "telefone por SMS" : "e-mail"}. Digita ele aqui pra ativar a conta (vale 15 minutos).`;
   $("#codigo").value = dados.codigoDev ?? "";
@@ -624,7 +626,8 @@ $("#reenviar-codigo").addEventListener("click", async () => {
     const dados = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(dados.erro || "Deu ruim, tenta de novo.");
     if (dados.codigoDev) $("#codigo").value = dados.codigoDev;
-    $("#codigo-sub").textContent = dados.canalConfigurado === false
+    $("#codigo-sub").textContent = dados.codigoEnviado === false && dados.aviso ? dados.aviso
+    : dados.canalConfigurado === false
       ? `O envio por ${dados.canal === "telefone" ? "SMS" : "e-mail"} ainda não foi configurado neste servidor — avisa o dono pra configurar e pede pra reenviar.`
       : `Código novo enviado pro teu ${dados.canal === "telefone" ? "telefone por SMS" : "e-mail"}. Vale 15 minutos.`;
   } catch (err) { $("#codigo-erro").textContent = err.message; }
