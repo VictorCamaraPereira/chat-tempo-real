@@ -27,7 +27,7 @@ export function createChatServer(manager = new ChatManager(false), auth = new Au
   const clients = new Map<string, Client>();
   const instanciaId = randomUUID().slice(0, 8);
 
-  // Limpeza única de 21/12/2026 (contas/salas/mensagens de teste): roda
+  // Limpeza única de 22/12/2026 (contas/salas/mensagens de teste): roda
   // na primeira requisição desta instância, antes de qualquer leitura do
   // Blob, e o marcador no Blob impede repetir em instância nova.
   let limpeza: Promise<unknown> | null = null;

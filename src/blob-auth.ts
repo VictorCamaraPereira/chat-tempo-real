@@ -70,10 +70,10 @@ export interface LimpezaRelatorio {
 }
 
 const HISTORICO_PATH = `${PREFIX}historico.json`;
-// Marcador FORA do prefixo chat/: a limpeza roda uma vez só (21/12/2026,
+// Marcador FORA do prefixo chat/: a limpeza roda uma vez só (22/12/2026,
 // pedido do dono pra zerar contas/salas/mensagens de teste) e nunca
 // apaga dado criado depois dela.
-const LIMPEZA_MARKER = "chat-meta/limpeza-2026-12-21.json";
+const LIMPEZA_MARKER = "chat-meta/limpeza-2026-12-22.json";
 
 function snapshotToEntities(auth: AuthManager): Map<string, string> {
   const { contas, sessoes } = auth.snapshot();

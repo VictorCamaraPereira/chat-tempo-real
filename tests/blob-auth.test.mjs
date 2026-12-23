@@ -186,7 +186,7 @@ test("limpeza única apaga contas/sessões/salas/mensagens e não repete", async
   assert.deepEqual(relatorio.salasApagadas.sort(), ["geral", "qa-teste-689950"]);
   assert.equal(relatorio.mensagensApagadas, 2);
   assert.equal(relatorio.blobsRestantes, 0);
-  assert.deepEqual([...backend.blobs.keys()], ["chat-meta/limpeza-2026-12-21.json"]);
+  assert.deepEqual([...backend.blobs.keys()], ["chat-meta/limpeza-2026-12-22.json"]);
   assert.deepEqual(manager.roomNames(), ["geral", "dev", "games", "musica"]);
   assert.equal(manager.history("geral").length, 0);
   assert.equal(auth.totalContas(), 0);
